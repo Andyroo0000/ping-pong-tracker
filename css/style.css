@@ -556,6 +556,14 @@ details summary { cursor: pointer; padding: 8px 0; font-weight: 700; }
 .sheet .switch { gap: 12px; font-size: 14px; }
 .sheet .primary { width: 100%; min-height: 50px; margin-top: 10px; font-size: 19px; }
 .corners-ico { border-radius: 0 !important; border: 2px solid currentColor !important; width: 13px !important; height: 11px !important; }
+/* a corner handle, as drawn on the picture */
+.adjust-ico { border: 2px solid currentColor !important; background: radial-gradient(circle, var(--ball) 0 2px, transparent 2.6px); }
+.undo-ico { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.chips button:disabled { opacity: 0.4; }
+.lens-row { display: flex; align-items: center; gap: 10px; }
+.lens-row > span { font-size: 14px; font-weight: 700; color: var(--dim); }
+.lens-row button { min-width: 52px; justify-content: center; font-variant-numeric: tabular-nums; }
+#video { transform-origin: 50% 50%; }
 
 /* placing the corners: the panel steps aside for a bar along the top */
 .corner-bar {
@@ -566,7 +574,7 @@ details summary { cursor: pointer; padding: 8px 0; font-weight: 700; }
 }
 .corner-step { display: flex; flex-direction: column; min-width: 0; }
 .corner-step b { font-size: 20px; line-height: 1.1; font-weight: 850; font-stretch: 88%; }
-.corner-step span { max-width: 36ch; font-size: 14px; line-height: 1.3; color: var(--dim); }
+.corner-step span { max-width: 50ch; font-size: 14px; line-height: 1.3; color: var(--dim); }
 .corner-actions { display: flex; gap: 6px; }
 .loupe {
   position: absolute; z-index: 5; width: 132px; height: 132px; border-radius: 50%;

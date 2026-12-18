@@ -34,6 +34,11 @@ of installing it from the App Store.
   tap its 4 corners yourself for a more accurate shot map. Tap the ball, or
   choose white or orange. It warns you if the ball and table colours are too
   close.
+- **Small rooms.** If the phone can't go far enough back to see the whole
+  table, the app works out where its ends are from the edges it can see. You
+  can also put a corner past the edge of the picture, or switch to the
+  phone's 0.5× lens. Changes to the table can be undone, even after you close
+  setup. See [When the whole table doesn't fit](#when-the-whole-table-doesnt-fit).
 - **Shot map and rally length.** Shows where every shot landed on a top-down
   view of the table, and how many shots each rally had.
 - **Spin estimate.** Estimates the topspin or backspin on each shot that
@@ -172,10 +177,12 @@ every landing on the map. For the shot map, set the corners yourself:
    out of the way.
 2. Touch near a corner of the table top. A magnifier shows the picture under
    your finger. Slide until the cross sits on the corner, then let go. Do the
-   other three corners in any order.
+   other three corners in any order. A corner the camera can't see goes in
+   the dark border round the picture, where you think it is.
 3. **Undo** takes back the last corner, and **Cancel** keeps the table you had.
-   After the fourth corner, the app says "Table set from your 4 corners". You
-   can still drag a corner to fix it.
+   After the fourth corner, the app says "Table set from your 4 corners".
+   **Adjust** lets you drag a corner to fix it, and **Undo** next to it takes
+   back changes to the table, one at a time, even after you close setup.
 
 Use the outer corners of the white edge lines, and keep the phone still on its
 stand while you tap.
@@ -335,6 +342,49 @@ These make the biggest difference to scoring, most first:
   instead of a white ball. The ITTF's competition rules ask for this too.
 - **A clear view.** Nobody standing between the phone and the table.
 
+### When the whole table doesn't fit
+
+In a small room the phone may not go far enough back to see the table's
+ends. Usually the near corners drop out of the bottom of the picture. You
+don't need to see them:
+
+- **Use a wider lens, if the phone has one.** Setup then shows a **Lens** row
+  under **Table**. An iPhone's 0.5× lens fits the whole table in from about
+  half as far back. The table sits somewhere else in the new picture, so
+  changing the lens clears it: tap the table again. **Undo** brings back the
+  lens and the table you had.
+- **Tap the table top as usual.** If its ends run off the picture, the app
+  works out where they are from the edges it can see and opens **Adjust**.
+  The picture shrinks, with a dark border round it for what the camera can't
+  see. The ends are an estimate, so check the dashed net line. If it isn't on
+  the real net, slide the **net handle** (the tab on that line) along until
+  it is. That moves only the corners that are off the picture.
+- **Or place the corners yourself.** In **Tap the 4 corners** and in
+  **Adjust**, a corner can go in the border past the picture's edge. While you
+  drag a corner, the two table edges that meet there are drawn on across the
+  screen, so you can line them up with what you can see of those edges.
+
+Every change to the table can be undone with **Undo**, one at a time (the
+last 30), even after closing setup or restarting the app. A change that would fold the
+table's outline over is put back straight away.
+
+The near edge of the table has to be in the picture. Without it the app
+can't work out where the table is, and it says so. Tilt the phone down until
+the near edge shows.
+
+In the simulation, closer cameras scored about as well. Each cell is 3
+matches of 150 seconds, one on each table colour:
+
+| Camera back from the table | Clear view, 60 fps | Players, glare and grain, 30 fps | Furthest-off corner found |
+| --- | --- | --- | --- |
+| 2.3 m (whole table in view) | 44 of 45 | 40 of 48 | about 3 pixels |
+| 1.6 m | 44 of 45 | 41 of 46 | about 5 pixels |
+| 1.2 m (near corners off the picture) | 43 of 45 | 48 of 50 | about 7 pixels |
+
+The pixels are in the 480-pixel-wide picture the app works on. The shot map
+and spin estimate weren't checked at these distances; both lean on the
+corners, so expect them to be rougher.
+
 ## How well it scores
 
 These numbers come from the simulated table, run frame by frame through the
@@ -417,7 +467,8 @@ npm test
 ```
 
 This runs the unit tests in Node: scoring rules, the referee (with the
-missed-bounce rules), the table's corners from its outline, the replay
+missed-bounce rules), the table's corners from its outline (and its hidden
+ends from the edges that can be seen), the replay
 buffer and clip timing, rally records and rally length, bat hit detection,
 and the spin estimate (the camera model, ball flight and bounce, and fits of
 made-up shots with known spin).
@@ -480,6 +531,13 @@ the shot map or spin check below instead.
 `tests/inspect-sim.js` makes sheets of the frames around each false or
 missed bounce, or where the tracker followed something that isn't the ball.
 
+To try a table that doesn't fit, add `?demoCam=` to the app's address before
+starting the demo. `?demoCam=1.2` puts the demo's camera 1.2 m back from the
+table, too close to see the near corners (the usual is 2.3). `?demoCam=1.2,0.6`
+also sets its height above the table top (the usual is 0.95 m), and a third
+number moves it that far along the table from the net, in metres. In
+`runSim`, the same is `look: { camera: { back: 1.2 } }`.
+
 To check the replay screen without a table, start the demo, then run this in
 the console. It records one simulated point faster than real time and opens
 its replay:
@@ -524,6 +582,16 @@ Some calls are hard to make from one phone camera, so fix these by hand:
   if the ball went out.
 - **Edge balls and side hits** right at the table edge can go either way.
 
+With the phone close to the table:
+
+- **A bounce off the picture can't be seen.** The ends of the table may be
+  out of view, so a ball that lands there can be missed.
+- **Estimated ends are rough.** The further a corner is off the picture, the
+  more a small error at the edges you can see moves it. Check the net line,
+  and set the corners by hand if it won't sit right.
+- **Keep the phone in line with the net.** From well off to one side, working
+  out the hidden ends can fail or come out wrong.
+
 Most wrong calls come from bounces the camera missed. These make that more
 likely:
 
@@ -549,7 +617,7 @@ likely:
 | `js/rally.js` | Rally length, rally stats, and what each bounce in a replay was |
 | `js/shotmap.js` | Draws the top-down table and the shot maps |
 | `js/spin.js` | Spin estimate: the camera from the table corners, ball flight and bounce, fitting each shot |
-| `js/geometry.js` | Maps between camera pixels and the table surface |
+| `js/geometry.js` | Maps between camera pixels and the table surface; works out the camera, and the corners it can't see, from the table's edges |
 | `js/demo.js` | The simulated table for demo mode |
 | `js/replay.js` | Keeps recent frames and ball positions, cuts each point's clip |
 | `js/replay-worker.js` | Turns frames into JPEGs off the main thread |

@@ -6,7 +6,10 @@
 // (b) different from a slowly-updated picture of the empty scene, so the white
 // table lines, a white wall or a ball lying still are ignored.
 
-import { tableHomographies, applyH, convexHull, reduceToQuad, orderCorners, polyArea, dist, TABLE } from './geometry.js';
+import {
+  tableHomographies, applyH, convexHull, reduceToQuad, orderCorners, polyArea, dist, TABLE,
+  fitLine, fitCamera, isConvex, EDGE,
+} from './geometry.js';
 
 export function rgbToHsv(r, g, b) {
   const max = Math.max(r, g, b);
@@ -90,16 +93,32 @@ function medianColor(img, cx, cy, r) {
 
 // Find the table top from one tap on it. Returns ordered corners (processing
 // pixels) and the table's average colour, or null. A table that seems to run
-// off the picture has spilled into a wall or floor of much the same colour
-// (a grey table against a grey wall): try again, stricter about colour.
-export function detectTable(img, sx, sy) {
-  return findTable(img, sx, sy, false) || findTable(img, sx, sy, true);
+// off the picture has either spilled into a wall or floor of much the same
+// colour (a grey table against a grey wall: try again, stricter about
+// colour), or really does run off it (a camera too close to see the ends).
+// Then where the hidden corners are is worked out from what can be seen:
+// those corners are outside the picture, and `cut` says which sides it runs
+// off. f0: the lens's likely focal length in processing pixels.
+export function detectTable(img, sx, sy, { f0 = 0.75 * img.width } = {}) {
+  missedBecause = null;
+  const loose = tableRegion(img, sx, sy, false);
+  const whole = wholeTable(loose);
+  if (whole) return whole;
+  const strict = tableRegion(img, sx, sy, true);
+  return wholeTable(strict) || cutTable(loose, f0) || cutTable(strict, f0) || null;
 }
 
-function findTable(img, sx, sy, strict) {
+// Why the last detectTable found nothing, when it can say: 'near' (the
+// table's near edge is out of the picture) or 'far' (so is its far edge, or
+// the table has run into a wall of its colour).
+export let missedBecause = null;
+
+// The table-coloured area joined to the tap.
+function tableRegion(img, sx, sy, strict) {
   const { data, width: w, height: h } = img;
   sx = Math.round(sx);
   sy = Math.round(sy);
+  if (sx < 0 || sy < 0 || sx >= w || sy >= h) return null;
   const seed = medianColor(img, sx, sy, 3);
   const sSum = seed[0] + seed[1] + seed[2] + 1;
   const sn = seed.map((c) => c / sSum);
@@ -146,15 +165,181 @@ function findTable(img, sx, sy, strict) {
     if (border) edge.push([x, y]);
   }
   if (count < w * h * 0.015 || edge.length < 4) return null;
-  const quad = reduceToQuad(convexHull(edge));
-  if (!quad || polyArea(quad) < w * h * 0.015) return null;
-  if (quad.some(([x, y]) => x < 2 || y < 2 || x > w - 3 || y > h - 3)) return null;
   // Table colour: average of filled pixels that matched before closing.
   let R = 0, G = 0, B = 0, n = 0;
   for (let p = 0; p < w * h; p += 3) {
     if (seen[p] && mask[p]) { R += data[p * 4]; G += data[p * 4 + 1]; B += data[p * 4 + 2]; n++; }
   }
-  return { corners: orderCorners(quad), color: n ? [R / n, G / n, B / n] : seed, fill: count / polyArea(quad) };
+  return { w, h, data, mask, seen, edge, count, color: n ? [R / n, G / n, B / n] : seed };
+}
+
+// The whole table in the picture: its outline's 4 corners.
+function wholeTable(reg) {
+  if (!reg) return null;
+  const { w, h, edge, count } = reg;
+  const quad = reduceToQuad(convexHull(edge));
+  if (!quad || polyArea(quad) < w * h * 0.015) return null;
+  if (quad.some(([x, y]) => x < 2 || y < 2 || x > w - 3 || y > h - 3)) return null;
+  return { corners: orderCorners(quad), color: reg.color, fill: count / polyArea(quad), cut: null };
+}
+
+// A table that runs off the side (or bottom) of the picture. Its outline
+// gives straight lines along the far and near edges, the ends where they can
+// be seen, and where it meets the picture's edge (the table carries on past
+// there). The net is a thin line across it. fitCamera works out the rest.
+function cutTable(reg, f0) {
+  if (!reg) return null;
+  const { w, h, seen } = reg;
+  const top = new Int16Array(w).fill(-1), bot = new Int16Array(w).fill(-1);
+  const left = new Int16Array(h).fill(-1), right = new Int16Array(h).fill(-1);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0, p = y * w; x < w; x++, p++) {
+      if (!seen[p]) continue;
+      if (top[x] < 0) top[x] = y;
+      bot[x] = y;
+      if (left[y] < 0) left[y] = x;
+      right[y] = x;
+    }
+  }
+  const cols = [];
+  for (let x = 0; x < w; x++) if (top[x] >= 0) cols.push(x);
+  // Reaching the top of the picture: run into a wall, or too close to see
+  // the far edge. Either way there's no far edge to go by.
+  const atTop = cols.filter((x) => top[x] <= 1).length;
+  if (atTop > cols.length * 0.03) { missedBecause = 'far'; return null; }
+  // The white lines along the table's edges aren't its colour, so the
+  // outline found runs just inside them: the edge is their outer side. A
+  // short white run is such a line; a long one is a white wall behind.
+  const { data, mask } = reg;
+  const tableLum = (reg.color[0] + reg.color[1] + reg.color[2]) / 3;
+  const white = (x, y) => {
+    if (x < 0 || y < 0 || x >= w || y >= h) return false;
+    const i = (y * w + x) * 4;
+    const mx = Math.max(data[i], data[i + 1], data[i + 2]);
+    const mn = Math.min(data[i], data[i + 1], data[i + 2]);
+    return mx > 120 && (data[i] + data[i + 1] + data[i + 2]) / 3 > tableLum * 1.3 && mx - mn < mx * 0.3;
+  };
+  const most = Math.max(3, Math.round(w / 60));
+  const run = (x, y, dx, dy) => {
+    let n = 0;
+    while (n <= most && white(x + n * dx, y + n * dy)) n++;
+    return n <= most ? n : 0;
+  };
+  // Points on the outline are where pixels meet: pixel (x, y) spans x..x+1.
+  const farPts = cols.filter((x) => top[x] > 1).map((x) => [x + 0.5, top[x] - run(x, top[x] - 1, 0, -1)]);
+  // Below the near edge the table's front face can be its colour too, only
+  // darker: then the edge is the white line just above where the colour ends.
+  const nearAt = (x) => {
+    const y0 = bot[x];
+    const reach = Math.max(3, Math.round((y0 - top[x]) * 0.1));
+    for (let d = 1; d <= reach && y0 - d > top[x]; d++) if (!mask[(y0 - d) * w + x]) return y0 - d + 1;
+    return y0 + 1 + run(x, y0 + 1, 0, 1);
+  };
+  const nearPts = cols.filter((x) => bot[x] < h - 2).map((x) => [x + 0.5, nearAt(x)]);
+  const atBottom = cols.filter((x) => bot[x] >= h - 2);
+  const far = fitLine(farPts);
+  const near = fitLine(nearPts);
+  // Each edge must be seen along a good part of the table.
+  const enough = Math.max(24, cols.length * 0.3);
+  if (!far || far.pts.length < enough) { missedBecause = 'far'; return null; }
+  if (!near || near.pts.length < enough) { missedBecause = 'near'; return null; }
+  const flat = (l) => Math.abs(l[0]) < Math.abs(l[1]) * 0.6;
+  if (!flat(far.line) || !flat(near.line)) return null;
+  const yAt = (l, x) => -(l[0] * x + l[2]) / l[1];
+  const mid = cols[cols.length >> 1];
+  if (yAt(near.line, mid) - yAt(far.line, mid) < 6) return null;
+  // The ends: the outline's side, between the two edges.
+  const between = (x, y) => y > yAt(far.line, x) + 2 && y < yAt(near.line, x) - 2;
+  const endPts = (side, out) => {
+    const pts = [];
+    let cut = 0;
+    for (let y = 0; y < h; y++) {
+      const x = side[y];
+      if (x < 0 || !between(x, y)) continue;
+      if (x <= 1 || x >= w - 2) cut++;
+      else pts.push([out ? x + 1 + run(x + 1, y, 1, 0) : x - run(x - 1, y, -1, 0), y + 0.5]);
+    }
+    return { pts, cut };
+  };
+  const L = endPts(left, 0), R = endPts(right, 1);
+  const endLine = (e) => {
+    if (e.pts.length < 6) return null;
+    const ys = e.pts.map((p) => p[1]);
+    if (Math.max(...ys) - Math.min(...ys) < 5) return null;
+    const fit = fitLine(e.pts);
+    // An end crosses the edges; it doesn't run along them.
+    return fit && fit.pts.length >= 6 && Math.abs(fit.line[0]) > Math.abs(fit.line[1]) * 0.3 ? fit : null;
+  };
+  const lines = [{ edge: EDGE.far, pts: far.pts }, { edge: EDGE.near, pts: near.pts }];
+  const lEnd = endLine(L), rEnd = endLine(R);
+  if (lEnd) lines.push({ edge: EDGE.left, pts: lEnd.pts });
+  if (rEnd) lines.push({ edge: EDGE.right, pts: rEnd.pts });
+  const inside = [];
+  const every = (arr, n) => arr.filter((_, i) => i % Math.max(1, Math.round(arr.length / n)) === 0);
+  const rowsAt = (side, at) => {
+    const out = [];
+    for (let y = 0; y < h; y++) if (side[y] >= 0 && between(side[y], y) && Math.abs(side[y] - at) <= 1) out.push(y);
+    return out;
+  };
+  for (const y of every(rowsAt(left, 0), 12)) inside.push({ edge: EDGE.left, pt: [0, y + 0.5] });
+  for (const y of every(rowsAt(right, w - 1), 12)) inside.push({ edge: EDGE.right, pt: [w, y + 0.5] });
+  for (const x of every(atBottom, 12)) inside.push({ edge: EDGE.near, pt: [x + 0.5, h] });
+  const net = findNet(reg, far.line, near.line, cols[0], cols[cols.length - 1]);
+  if (net) lines.push({ edge: EDGE.net, pts: net.pts });
+  const fit = fitCamera({ w, h, f0, lines, inside });
+  if (!fit || fit.rms > 1.6) return null;
+  const c = fit.corners;
+  const quad = [c.nl, c.nr, c.fr, c.fl];
+  if (!isConvex(quad) || quad.some(([x, y]) => !Number.isFinite(x) || Math.abs(x - w / 2) > 4 * w || Math.abs(y - h / 2) > 4 * h)) return null;
+  missedBecause = null;
+  return {
+    corners: c,
+    color: reg.color,
+    cut: { L: L.cut > 1, R: R.cut > 1, B: atBottom.length > 1 },
+    net: net ? net.ends : null,
+    f: fit.f,
+  };
+}
+
+// The net seen across the table: the straight line from the far edge to the
+// near one with most not-table-coloured pixels along it.
+function findNet({ w, mask, seen }, far, near, x0, x1) {
+  const yAt = (l, x) => -(l[0] * x + l[2]) / l[1];
+  const span = (x) => yAt(near, x) - yAt(far, x);
+  const off = (p) => {
+    const x = Math.round(p[0]), y = Math.round(p[1]);
+    const q = y * w + x;
+    if (x < 1 || x >= w - 1 || !seen[q]) return -1;
+    return !mask[q] || !mask[q - 1] || !mask[q + 1] ? 1 : 0;
+  };
+  const K = 24;
+  let best = null;
+  const m = Math.round((x1 - x0) * 0.04);
+  for (let xf = x0 + m; xf <= x1 - m; xf++) {
+    const yf = yAt(far, xf);
+    const reach = Math.round(span(xf) * 0.5);
+    for (let o = -reach; o <= reach; o++) {
+      const xn = xf + o;
+      if (xn < x0 || xn > x1) continue;
+      const yn = yAt(near, xn);
+      let hit = 0, n = 0;
+      for (let k = 0; k < K; k++) {
+        const t = 0.12 + (0.76 * k) / (K - 1);
+        const v = off([xf + o * t, yf + (yn - yf) * t]);
+        if (v < 0) { n = -1; break; }
+        hit += v;
+        n++;
+      }
+      if (n > 0 && (!best || hit > best.hit)) best = { hit, n, a: [xf, yf], b: [xn, yn] };
+    }
+  }
+  if (!best || best.hit < best.n * 0.8) return null;
+  const pts = [];
+  for (let k = 0; k <= 20; k++) {
+    const t = 0.1 + (0.8 * k) / 20;
+    pts.push([best.a[0] + (best.b[0] - best.a[0]) * t + 0.5, best.a[1] + (best.b[1] - best.a[1]) * t]);
+  }
+  return { pts, ends: [[best.a[0] + 0.5, best.a[1]], [best.b[0] + 0.5, best.b[1]]] };
 }
 
 // Learn the ball colour from a tap on the ball: the pixels near the tap that

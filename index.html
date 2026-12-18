@@ -237,7 +237,13 @@
         <li id="stepTable">
           <b>Table</b>
           <span class="hint">Tap the table top. Drag the corners if they are off.</span>
-          <div class="chips"><button type="button" id="btnCorners"><i class="corners-ico"></i>Tap the 4 corners</button></div>
+          <div class="chips">
+            <button type="button" id="btnAdjust" hidden><i class="adjust-ico"></i>Adjust</button>
+            <button type="button" id="btnCorners"><i class="corners-ico"></i>Tap the 4 corners</button>
+            <button type="button" id="btnTableUndo" disabled><svg class="undo-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 4.5 4 9l4.5 4.5" /><path d="M4.5 9H14a5.5 5.5 0 0 1 0 11h-3" /></svg>Undo</button>
+          </div>
+          <!-- Phones with a wider lens: it sees the whole table from closer. -->
+          <div class="lens-row" id="lensRow" hidden><span>Lens</span><div class="chips" id="lensChips"></div></div>
         </li>
         <li id="stepBall">
           <b>Ball</b>
@@ -257,9 +263,10 @@
       <button id="calibDone" class="primary">Start scoring</button>
     </aside>
 
-    <!-- Placing the table's corners one by one, with a magnifier under the finger. -->
+    <!-- Placing the table's corners one by one (with a magnifier under the
+         finger), or adjusting them: the panel steps aside for this bar. -->
     <div id="cornerBar" class="corner-bar" hidden>
-      <div class="corner-step"><b></b><span>Touch a corner of the table top, slide until the cross sits on it, then let go.</span></div>
+      <div class="corner-step"><b></b><span></span></div>
       <div class="corner-actions">
         <button type="button" class="key" id="cornerUndo">Undo</button>
         <button type="button" class="key" id="cornerCancel">Cancel</button>
