@@ -28,8 +28,8 @@ of installing it from the App Store.
   as a casual option.
 - **Rally mode.** For practice, choose **Play: Rally** in setup. There are
   no games and no end: each player's points keep counting, and the score
-  isn't called out. The serve still changes every 2 points, and the strip at
-  the top shows the longest rally so far.
+  isn't called out. The serve still changes every 2 points, and the board
+  shows the longest rally so far.
 - **Any ball or table colour.** Tap the table and the app finds its edges, or
   tap its 4 corners yourself for a more accurate shot map. Tap the ball, or
   choose white or orange. It warns you if the ball and table colours are too
@@ -51,29 +51,47 @@ of installing it from the App Store.
 
 ## Scoreboard
 
-Each player's score is a big flip card on their own end of the screen, red for
-player A and black for player B. It flips over when a point is scored, and a
-caption says who won the point and why. Tags under the cards show who is
-serving (and which of their two serves it is), game point and match point. The
-strip at the top shows the game number, deuce and what the app is waiting for.
-Slates mark the end of a game, the end of the match and changes of end. With
-Reduce Motion turned on in the phone's settings, the numbers change without
-the flip or slide animations.
+The play screen is a flip scoreboard like the ones beside club tables: a blue
+stand with white cards hanging on red rings. Each player's points are on a
+big card at their own end of the board (the same side as in the camera
+picture), with their name under it: a red dot for player A, black for player
+B. The games won are on the small cards with red numbers between them.
 
-In Rally mode the game counts, game point tags and slates go away. The strip
-says "Rally mode" with the longest rally so far, and a card widens when its
-score passes 99. **Undo** takes back a point and the longest rally with it.
-Leaving keeps the score: the setup screen offers to resume it.
+- When a point is scored, the front card lifts up and over the rings to the
+  back, showing the next number. **Undo** brings the card back over the top.
+- After a game, the winning score stays up and the games card turns over.
+  When the next game starts, the cards flip back to 0, then the two sides of
+  the board swap over if the players change ends.
+- Under each name: who is serving (and which of their two serves it is), game
+  point and match point. Between the cards: the game number and deuce.
+- The bar along the bottom says what the app is waiting for. After each point
+  it says who won it and why, and how many shots the rally had.
+- Slates mark the end of a game, the end of the match and changes of end.
+- Tap a big card to give that player a point by hand.
+- **Camera** shows the camera picture instead, with the score down each side
+  of it (above it with the phone upright), so nothing covers the picture.
+  **Scoreboard** goes back. The app remembers which one you used.
+- With the phone upright, the games hang under the big cards so the cards can
+  be bigger. Sideways they are bigger still.
+- With Reduce Motion turned on in the phone's settings, the numbers change
+  without the flip or slide animations.
+
+In Rally mode the games cards, game point tags and slates go away. The board
+says "Rally mode" with the longest rally so far, and the numbers shrink to fit
+when a score passes 99. **Undo** takes back a point and the longest rally with
+it. Leaving keeps the score: the setup screen offers to resume it.
 
 The typeface (Archivo) loads from Google Fonts the first time the app opens
 online, then stays cached for offline use.
 
 ## Instant replay
 
-After each point, the **Replay** button in the bar along the bottom gets an
-orange dot. The
-slates at the end of a game, a change of ends and the end of the match also
-have **Watch the replay**.
+After each point, the **Replay** key in the bar along the bottom turns white
+with an orange ball on it. The slates at the end of a game, a change of ends
+and the end of the match also have **Watch the replay**. The replay fills the
+screen. Who won the point, the shot map and the spin estimate are in a panel
+beside the video (under it with the phone upright). Nothing is drawn over the
+picture except the ball's path.
 
 - The replay starts at ½ speed. Switch between **1×**, **½×** and **¼×**; the
   app remembers your choice for the next replay.
@@ -87,13 +105,13 @@ have **Watch the replay**.
   own side, is an orange ring. The bounce that lost the point is red with a
   cross. Small white circles are bounces that weren't part of the rally, like
   bouncing the ball before serving.
-- A small shot map in the corner fills in as the replay reaches each landing.
+- The shot map in the panel fills in as the replay reaches each landing.
   Above it (beside it with the phone upright), the spin estimate for the
   latest landing. See [Spin estimate](#spin-estimate).
 - Keys: Space or K to play and pause, ← and → to step one frame, Esc to go
-  back to live.
+  back to scoring.
 - Automatic scoring pauses while a replay is open and starts again when you
-  tap **Back to live**.
+  tap **Back to scoring**.
 
 The app keeps the last 12 seconds of camera video as 640-pixel-wide JPEG
 frames, with where the tracker saw the ball in each frame. A replay runs from
@@ -107,7 +125,7 @@ Replay limits:
   60 fps.
 - Replays are 640 pixels wide, so they are softer than the live picture.
 - In rallies longer than about 10 seconds, the start of the rally is cut off,
-  and the caption says so.
+  and the panel says so.
 - Only the latest point's replay is kept.
 - The path only shows where the tracker found the ball. A gap in the line
   means it lost the ball for those frames (blur, or someone in the way).
@@ -122,16 +140,16 @@ The app maps each bounce onto a top-down view of the table. Your side of the
 table (the camera's side) is at the bottom of the map, and its left end is
 the end on the left of the camera picture.
 
-- **After each point** the caption shows a small map of the rally. The
-  landings appear in the order they were played, numbered by shot and joined
-  by lines, with the serve's path dashed. The serve's first bounce, on the
-  server's side, is an open ring. If the point was lost on a bad bounce (two
-  bounces on one side, or a serve that lands on the wrong side), that bounce
-  is red with a cross. A tag such as "7-shot rally" gives the length.
-- **During a rally**, the strip at the top counts the shots that have landed,
-  for example "Rally: 3 shots".
-- **In the replay**, the same map sits in the corner and fills in as the video
-  plays.
+- **In the replay**, a map of the rally sits beside the video and fills in as
+  it plays. The landings appear in the order they were played, numbered by
+  shot and joined by lines, with the serve's path dashed. The serve's first
+  bounce, on the server's side, is an open ring. If the point was lost on a
+  bad bounce (two bounces on one side, or a serve that lands on the wrong
+  side), that bounce is red with a cross. A tag such as "7-shot rally" gives
+  the length.
+- **During a rally**, the bar at the bottom counts the shots that have
+  landed, for example "Rally: 3 shots". After the point it gives the rally's
+  length.
 - **At the end of each game**, the slate shows every landing of that game. Each
   dot is in the colour of the player who hit it (red for A, black for B), so
   your dots are on your opponent's half. Rings are where serves landed. The
@@ -205,14 +223,11 @@ Shot map limits:
 The app estimates the spin on every shot that lands on the table. Wherever it
 shows one, it says it is an estimate.
 
-- **In the replay**, a panel next to the shot map shows the estimate for the
-  latest landing the replay has reached: the kind of spin, about how much, and
-  which shot it was (numbered like the landings). The ball in the panel turns
-  the way the estimate says, as the camera sees it. With Reduce Motion on, it
-  stays still and the arrow shows the direction.
-- **After each point**, the caption adds the estimate for the rally's last
-  shot under a "Spin estimate" tag, for example "Last shot: topspin, about
-  2,500 rpm".
+It is shown in the replay, next to the shot map, for the latest landing the
+replay has reached: the kind of spin, about how much, and which shot it was
+(numbered like the landings). The ball beside it turns the way the estimate
+says, as the camera sees it. With Reduce Motion on, it stays still and the
+arrow shows the direction.
 
 The kinds are heavy topspin, topspin, light topspin, little spin, light
 backspin, backspin and heavy backspin. Amounts are in rpm (turns per minute),
@@ -539,6 +554,7 @@ likely:
 | `js/replay.js` | Keeps recent frames and ball positions, cuts each point's clip |
 | `js/replay-worker.js` | Turns frames into JPEGs off the main thread |
 | `js/replay-player.js` | The replay screen: playback, slow motion, scrubber, ball path |
+| `js/board.js` | The flip scoreboard: cards, rings and how the cards turn over |
 | `js/app.js` | Screens, camera, calibration, scoreboard, voice |
 | `sw.js`, `manifest.webmanifest` | Offline use and home screen install |
 | `tests/*.test.mjs` | Unit tests, run by `npm test` |

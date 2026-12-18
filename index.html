@@ -22,8 +22,25 @@
   <!-- ============================== SETUP ============================== -->
   <main id="setup" class="screen">
     <header class="brand">
-      <h1>RallyCam</h1>
-      <p>Prop your phone beside the table and it keeps the score.</p>
+      <h1 class="sr-only">RallyCam</h1>
+      <!-- The scoreboard you'll get, with these settings. Tap a card to flip it. -->
+      <div class="stand hero" id="hero" aria-hidden="true">
+        <i class="rod"></i>
+        <div class="side L">
+          <div class="stack big"></div>
+          <div class="plate"><span class="name-line"><i class="rubber"></i><span class="name"></span></span><span class="sub-line"></span></div>
+        </div>
+        <div class="center">
+          <div class="games"><div class="stack small"></div><div class="stack small"></div></div>
+          <p class="center-label"><b></b><span></span></p>
+          <span class="maker"><i class="ball"></i>RallyCam</span>
+        </div>
+        <div class="side R">
+          <div class="stack big"></div>
+          <div class="plate"><span class="name-line"><i class="rubber"></i><span class="name"></span></span><span class="sub-line"></span></div>
+        </div>
+      </div>
+      <p class="tagline">Prop your phone beside the table and it keeps the score.</p>
     </header>
 
     <button id="resume" class="resume" hidden></button>
@@ -136,60 +153,68 @@
 
   <!-- ============================== STAGE ============================== -->
   <section id="stage" class="screen" hidden>
-    <video id="video" playsinline muted autoplay></video>
-    <canvas id="overlay"></canvas>
-
-    <!-- One flip-counter per end of the table, on the same side as the player. -->
-    <div class="pylon left" id="sideL" role="button" tabindex="0">
-      <div class="plate"><span class="name"></span></div>
-      <div class="counter">
-        <div class="flip big" aria-live="polite"></div>
-        <div class="games"><div class="flip small"></div><span class="games-label">Games</span></div>
-      </div>
-      <div class="tags">
-        <span class="tag serve"><i class="ball"></i><span></span></span>
-        <span class="tag moment"></span>
-      </div>
-    </div>
-    <div class="pylon right" id="sideR" role="button" tabindex="0">
-      <div class="plate"><span class="name"></span></div>
-      <div class="counter">
-        <div class="flip big" aria-live="polite"></div>
-        <div class="games"><div class="flip small"></div><span class="games-label">Games</span></div>
-      </div>
-      <div class="tags">
-        <span class="tag serve"><i class="ball"></i><span></span></span>
-        <span class="tag moment"></span>
-      </div>
+    <!-- The camera. It keeps running behind the scoreboard; the camera view
+         and setting up the view show it. -->
+    <div class="cam" id="cam">
+      <video id="video" playsinline muted autoplay></video>
+      <canvas id="overlay"></canvas>
+      <canvas id="loupe" class="loupe" hidden aria-hidden="true"></canvas>
     </div>
 
-    <header class="strip">
-      <div class="game"><b id="gameNo">Game 1</b> <span id="bestOf"></span> <em id="deuce" hidden>Deuce</em></div>
-      <div id="status" class="state"><i></i><span>Starting…</span></div>
-      <div id="demoBadge" class="badge" hidden></div>
-    </header>
+    <!-- The scoreboard: cards on rings on a blue stand, one big card for each
+         end of the table (on the same side as the player) and the games
+         between them. Tap a big card to add a point by hand. -->
+    <div class="board" id="board">
+      <p id="demoBadge" class="demo-badge" hidden></p>
+      <div class="stand" id="stand">
+        <i class="rod" aria-hidden="true"></i>
+        <i class="rod low" aria-hidden="true"></i>
+        <div class="side L" id="sideL" role="button" tabindex="0">
+          <div class="stack big"></div>
+          <div class="plate"><span class="name-line"><i class="rubber"></i><span class="name"></span></span><span class="sub-line"><span class="serve"><i class="ball"></i><span></span></span><span class="moment"></span></span></div>
+        </div>
+        <div class="center">
+          <div class="games"><div class="stack small" id="gamesL"></div><div class="stack small" id="gamesR"></div></div>
+          <p class="center-label"><b id="gameNo">Game 1</b><span id="bestOf"></span></p>
+          <em id="deuce" class="deuce" hidden>Deuce</em>
+          <span class="maker" aria-hidden="true"><i class="ball"></i>RallyCam</span>
+        </div>
+        <div class="side R" id="sideR" role="button" tabindex="0">
+          <div class="stack big"></div>
+          <div class="plate"><span class="name-line"><i class="rubber"></i><span class="name"></span></span><span class="sub-line"><span class="serve"><i class="ball"></i><span></span></span><span class="moment"></span></span></div>
+        </div>
+      </div>
+      <div id="rotate" class="rotate">Turn your phone sideways for bigger cards</div>
+    </div>
 
-    <div class="rail">
-      <button id="btnExit" class="tab icon" aria-label="Back to setup">
+    <!-- Camera view: the score down each side, clear of the picture. -->
+    <div class="side-scores" aria-hidden="true">
+      <div class="mini L" id="miniL"><span class="name"></span><div class="stack big"></div><span class="mini-games"></span><span class="mini-serve"><i class="ball"></i>Serve</span></div>
+      <div class="mini R" id="miniR"><span class="name"></span><div class="stack big"></div><span class="mini-games"></span><span class="mini-serve"><i class="ball"></i>Serve</span></div>
+    </div>
+    <p id="scoreText" class="sr-only" aria-live="polite"></p>
+
+    <nav class="bar" aria-label="Scoring">
+      <button id="btnExit" class="key icon" aria-label="Back to setup">
         <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg>
       </button>
-      <div class="rail-mid">
-        <button id="btnReplay" class="tab" disabled><span>Replay</span><i aria-hidden="true"></i></button>
-        <button id="btnUndo" class="tab">Undo</button>
-        <button id="btnLet" class="tab">Let</button>
-        <button id="btnAuto" class="tab on" aria-pressed="true"><i></i><span>Auto</span></button>
+      <button id="btnUndo" class="key scoring">Undo</button>
+      <button id="btnLet" class="key scoring">Let</button>
+      <button id="btnAuto" class="key scoring on" aria-pressed="true"><i></i><span>Auto</span></button>
+      <div class="bar-info">
+        <div id="status" class="state"><i></i><span>Starting…</span></div>
+        <p id="note" class="point-note" hidden></p>
       </div>
-      <button id="btnCalib" class="tab icon" aria-label="Adjust the table and ball">
+      <button id="btnReplay" class="key scoring replay-key" disabled>
+        <svg viewBox="0 0 24 24"><path class="solid" d="M8 5.5v13L18.5 12z" /></svg><span>Replay</span><i aria-hidden="true"></i>
+      </button>
+      <button id="btnView" class="key scoring"><span>Camera</span></button>
+      <button id="btnCalib" class="key icon" aria-label="Adjust the table and ball">
         <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /><circle cx="12" cy="12" r="2.5" /></svg>
       </button>
-    </div>
+    </nav>
 
-    <div id="caption" class="caption" hidden>
-      <div class="text"><b></b><span></span> <em class="rally-len" hidden></em><em class="spin-chip" hidden><i>Spin estimate</i><span></span></em></div>
-      <div class="mini-map" hidden><canvas role="img" aria-label="Where each shot of the rally landed"></canvas></div>
-    </div>
     <div id="toast" class="toast" hidden></div>
-    <div id="rotate" class="rotate">Turn your phone sideways for the big scoreboard</div>
 
     <div id="banner" class="slate" hidden>
       <div class="slate-band">
@@ -236,20 +261,25 @@
     <div id="cornerBar" class="corner-bar" hidden>
       <div class="corner-step"><b></b><span>Touch a corner of the table top, slide until the cross sits on it, then let go.</span></div>
       <div class="corner-actions">
-        <button type="button" class="tab" id="cornerUndo">Undo</button>
-        <button type="button" class="tab" id="cornerCancel">Cancel</button>
+        <button type="button" class="key" id="cornerUndo">Undo</button>
+        <button type="button" class="key" id="cornerCancel">Cancel</button>
       </div>
     </div>
-    <canvas id="loupe" class="loupe" hidden aria-hidden="true"></canvas>
 
-    <!-- Instant replay of the last point, with the ball's path drawn over it. -->
+    <!-- Instant replay of the last point, with the ball's path drawn over it.
+         Everything about the point sits beside the picture, never on it. -->
     <section id="replay" class="replay" role="dialog" aria-modal="true" aria-label="Replay of the last point" hidden>
       <div class="replay-view">
         <canvas class="replay-frame"></canvas>
         <canvas class="replay-ink"></canvas>
-        <div class="replay-bug"><span class="replay-word"><i class="ball"></i>Replay</span><span class="replay-speed" hidden></span></div>
-        <div class="replay-point"><div class="text"><b></b><span></span></div></div>
-        <div class="replay-side">
+      </div>
+      <aside class="replay-panel">
+        <div class="replay-head">
+          <span class="replay-word"><i class="ball"></i>Replay</span><span class="replay-speed" hidden></span>
+          <button class="key replay-close" type="button">Back to scoring</button>
+        </div>
+        <div class="replay-point"><b></b><span></span></div>
+        <div class="replay-extra">
           <!-- The spin estimate for the last landing the replay has reached. -->
           <div class="replay-spin" role="status" hidden>
             <span class="replay-spin-tag"></span>
@@ -262,18 +292,17 @@
           </div>
           <div class="replay-map" hidden><span class="replay-map-label"></span><canvas role="img" aria-label="Where each shot landed, seen from above"></canvas></div>
         </div>
-        <button class="tab replay-close" type="button">Back to live</button>
-      </div>
+      </aside>
       <div class="replay-bar">
         <div class="replay-buttons">
-          <button class="tab icon" type="button" data-act="back" aria-label="Previous frame">
+          <button class="key icon" type="button" data-act="back" aria-label="Previous frame">
             <svg viewBox="0 0 24 24"><path d="M6 5v14" /><path class="solid" d="M19 5.5v13L9 12z" /></svg>
           </button>
-          <button class="tab icon replay-play" type="button" data-act="play" aria-label="Play">
+          <button class="key icon replay-play" type="button" data-act="play" aria-label="Play">
             <svg class="i-play" viewBox="0 0 24 24"><path class="solid" d="M7 4.5v15L19.5 12z" /></svg>
             <svg class="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" /></svg>
           </button>
-          <button class="tab icon" type="button" data-act="fwd" aria-label="Next frame">
+          <button class="key icon" type="button" data-act="fwd" aria-label="Next frame">
             <svg viewBox="0 0 24 24"><path d="M18 5v14" /><path class="solid" d="M5 5.5v13L15 12z" /></svg>
           </button>
         </div>

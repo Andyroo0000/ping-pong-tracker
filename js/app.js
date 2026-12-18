@@ -6,8 +6,9 @@ import { orderCorners, polyArea, tableHomographies, applyH, TABLE } from './geom
 import { ReplayBuffer, replayWindow } from './replay.js';
 import { ReplayPlayer } from './replay-player.js';
 import { rallyText, rallyStats } from './rally.js';
-import { mapFrame, drawTable, drawRally, drawPlacements, prepCanvas } from './shotmap.js';
-import { cameraModel, rallySpin, spinWords, SPIN_FPS } from './spin.js';
+import { mapFrame, drawTable, drawPlacements, prepCanvas } from './shotmap.js';
+import { cameraModel, rallySpin, SPIN_FPS } from './spin.js';
+import { buildStack, setCard, blankCard } from './board.js';
 
 const $ = (s) => document.querySelector(s);
 const store = {
@@ -22,6 +23,7 @@ const store = {
 const DEFAULTS = {
   play: 'match', mode: 'singles', names: {}, target: 11, bestOf: 5, firstServer: 'A', leftTeam: 'A',
   switchEnds: true, voice: true, rallyTimeout: 2.2, diagonal: true, tolerance: 0.5, sensitivity: 0.5,
+  view: 'board', // while scoring: 'board' (the scoreboard) or 'camera'
 };
 const BALLS = { white: [246, 246, 240], orange: [255, 132, 30] };
 const settings = { ...DEFAULTS, ...store.get('settings', {}) };
@@ -37,6 +39,12 @@ const S = {
   lastFrameTime: -1, frames: 0, steadyFps: 0,
   replay: null, replayPending: null, replayOpen: false, replayHeld: false,
   rallies: [], // this match's rallies, for the shot maps
+  // After a game, or when the players change ends, the board stays as it was
+  // (the game's last score, each player still at their end) until the slate
+  // is closed: { score, ends }.
+  held: null,
+  dealt: false, // the board's cards have come in over the top
+  view: 'board',
 };
 
 const video = $('#video');
@@ -90,6 +98,40 @@ function renderForm() {
     r.innerHTML = saved.cfg.endless ? '<b>Rally mode in progress</b>' : '<b>Match in progress</b>';
     r.append(saved.cfg.endless ? `Resume ${score}` : `Resume ${score}, games ${g.A}–${g.B}`);
   } else r.hidden = true;
+  renderHero();
+}
+
+// The scoreboard at the top of setup is the one these settings give: the
+// names on their ends, games or no games. Tap a card and it flips.
+const hero = $('#hero');
+const heroStacks = [...hero.querySelectorAll('.stack')]; // big left, games left, games right, big right
+const heroVals = [10, 1, 1, 9];
+heroStacks.forEach((el, i) => {
+  buildStack(el);
+  setCard(el, heroVals[i]);
+  const most = el.classList.contains('small') ? 4 : 30;
+  (el.classList.contains('big') ? el.closest('.side') : el).addEventListener('click', () => {
+    heroVals[i] = heroVals[i] >= most ? 0 : heroVals[i] + 1;
+    setCard(el, heroVals[i], { animate: true });
+  });
+});
+// One flip when the page opens, to show how the cards turn.
+setTimeout(() => { heroVals[0] = 11; setCard(heroStacks[0], 11, { animate: true }); }, 700);
+
+function renderHero() {
+  const rally = settings.play === 'rally';
+  const single = settings.bestOf === 1;
+  hero.classList.toggle('no-games', rally || single);
+  const asMatch = { cfg: { mode: settings.mode, names: settings.names } };
+  const left = settings.leftTeam === 'B' ? 'B' : 'A';
+  for (const [side, team] of [['L', left], ['R', other(left)]]) {
+    const el = hero.querySelector(`.side.${side}`);
+    el.classList.toggle('team-b', team === 'B');
+    el.querySelector('.name').textContent = teamName(asMatch, team);
+  }
+  const [title, sub] = hero.querySelector('.center-label').children;
+  title.textContent = rally ? 'Rally mode' : single ? 'One game' : 'Game 3';
+  sub.textContent = rally ? 'Points never end' : single ? '' : `Best of ${settings.bestOf}`;
 }
 
 form.addEventListener('click', (e) => {
@@ -152,12 +194,13 @@ async function enterStage(source, file) {
   $('#setup').hidden = true;
   $('#stage').hidden = false;
   $('#demoBadge').hidden = source !== 'demo';
-  for (const el of document.querySelectorAll('.pylon')) delete el.dataset.team;
+  for (const el of document.querySelectorAll('#stand .side')) delete el.dataset.team;
+  S.held = null;
+  hideNote();
+  blankBoard();
+  setView(settings.view);
   renderHud();
   setStatus(source === 'file' ? 'Loading the video' : 'Starting the camera', '');
-  // The scoreboard drops in once, like a broadcast graphic coming on air.
-  $('#stage').classList.add('enter');
-  setTimeout(() => $('#stage').classList.remove('enter'), 900);
   keepAwake();
   try {
     if (source === 'camera') {
@@ -229,6 +272,7 @@ function leaveStage() {
   if (player.isOpen) { S.replayHeld = false; player.close(); }
   resetReplays();
   if ('restoreCalib' in S) { calib = S.restoreCalib; delete S.restoreCalib; }
+  S.held = null; // nothing to put back on a board that's going away
   closeBanner();
   S.stream?.getTracks().forEach((t) => t.stop());
   S.stream = null;
@@ -240,6 +284,7 @@ function leaveStage() {
   referee.pause();
   if (S.tool === 'corners') endCorners();
   S.calibrating = false;
+  hideNote();
   $('#calib').hidden = true;
   $('#stage').classList.remove('calibrating');
   $('#stage').hidden = true;
@@ -302,7 +347,8 @@ function startLoops() {
       processFrame();
     }
     if (!S.calibrating && S.match) referee.tick(now());
-    if (!S.replayOpen) drawOverlay();
+    // The camera picture only shows in the camera view and while setting up.
+    if (!S.replayOpen && (S.calibrating || S.view === 'camera')) drawOverlay();
     requestAnimationFrame(draw);
   };
   requestAnimationFrame(draw);
@@ -543,38 +589,33 @@ function drawOverlay() {
 
 // ============================================================ scoring ===
 
-// Flip cards: the top half of the old number falls away, then the bottom
-// half of the new one slaps down, like an umpire's flip counter.
-function buildFlip(el) {
-  el.innerHTML = '<div class="leaf top"><span></span></div><div class="leaf bottom"><span></span></div>'
-    + '<div class="flap top"><span></span></div><div class="flap bottom"><span></span></div><i class="hinge"></i>';
-}
-for (const el of document.querySelectorAll('.flip')) buildFlip(el);
+// The scoreboard's cards (and the small ones beside the camera picture).
+for (const el of document.querySelectorAll('#stage .stack')) buildStack(el);
 
-function setFlip(el, value, animate) {
-  const v = String(value);
-  const old = el.dataset.value;
-  if (old === v) return;
-  const [leafTop, leafBottom, flapTop, flapBottom] = el.querySelectorAll('span');
-  el.dataset.value = v;
-  el.style.setProperty('--digits', Math.max(2, v.length));
-  clearTimeout(el._flipTimer);
-  el.classList.remove('flipping');
-  if (!animate || old == null || reduceMotion.matches) {
-    leafTop.textContent = leafBottom.textContent = v;
-    return;
-  }
-  leafTop.textContent = v;
-  leafBottom.textContent = old;
-  flapTop.textContent = old;
-  flapBottom.textContent = v;
-  void el.offsetWidth; // restart the animation
-  el.classList.add('flipping');
-  el._flipTimer = setTimeout(() => {
-    leafBottom.textContent = v;
-    el.classList.remove('flipping');
-  }, 540);
+// The board starts with blank cards; the numbers come in over the top once
+// the view is set up and scoring starts.
+function blankBoard() {
+  S.dealt = false;
+  for (const el of document.querySelectorAll('#stand .stack')) blankCard(el);
 }
+function dealIn() {
+  if (S.dealt) return renderHud();
+  S.dealt = true;
+  renderHud({ animate: true, deal: true });
+}
+
+// The scoreboard, or the camera picture with the score down its sides.
+function setView(v) {
+  S.view = v === 'camera' ? 'camera' : 'board';
+  if (settings.view !== S.view) {
+    settings.view = S.view;
+    store.set('settings', settings);
+  }
+  $('#stage').classList.toggle('view-camera', S.view === 'camera');
+  // The key says where it goes.
+  $('#btnView span').textContent = S.view === 'camera' ? 'Scoreboard' : 'Camera';
+}
+$('#btnView').onclick = () => setView(S.view === 'camera' ? 'board' : 'camera');
 
 function award(team, reason, autoSide, rally = null) {
   if (!S.match || S.match.over) return;
@@ -603,13 +644,18 @@ function award(team, reason, autoSide, rally = null) {
   queueReplay(team, reason, autoSide, rally);
   if (!autoSide) referee.interrupt(now());
   syncServer();
-  const gameOver = events.some((e) => e.type === 'game');
-  renderHud({ flip: gameOver ? null : team, flipGames: gameOver ? team : null });
-  if (autoSide && S.source === 'demo') compareDemo(autoSide);
-  // The slates cover game and match ends; a caption covers everything else.
-  if (!events.some((e) => ['game', 'match', 'switch', 'receiveOrder'].includes(e.type))) {
-    caption(team, `Point to ${teamName(match, team)}`, reasonText(match, team, reason), rally);
+  // A won game stays up on the cards (11, say), and the players stay at
+  // their ends, until the slate is closed: the winning card flips first.
+  const gameEnd = events.find((e) => e.type === 'game');
+  if (gameEnd || events.some((e) => e.type === 'switch')) {
+    S.held = { score: gameEnd ? { A: gameEnd.A, B: gameEnd.B } : null, ends };
   }
+  renderHud({ animate: true });
+  if (autoSide && S.source === 'demo') compareDemo(autoSide);
+  // The slates cover game and match ends; the note in the bar everything else.
+  if (!events.some((e) => ['game', 'match', 'switch', 'receiveOrder'].includes(e.type))) {
+    pointNote(`Point to ${teamName(match, team)}.`, reasonText(match, team, reason), rally);
+  } else hideNote();
   announce(team, prevServer, events);
   handleEvents(team, events);
 }
@@ -623,16 +669,6 @@ function addSpin(rally) {
   } catch (err) {
     console.warn('Spin estimate failed', err);
   }
-}
-
-// The caption's spin line: the estimate for the rally's last shot to land.
-function spinChipText(rally) {
-  const last = rally?.shots[rally.shots.length - 1];
-  const w = last?.spin && spinWords(last.spin);
-  if (!w) return '';
-  // Keep "Last shot:" and the amount from breaking across lines.
-  const keep = (x) => x.replace(/ /g, '\u00a0');
-  return `${keep('Last shot:')} ${w.text.toLowerCase()}${w.amount ? `, ${keep(w.amount)}` : ''}`;
 }
 
 // Plain-language reason, said about the player who lost the point.
@@ -649,65 +685,30 @@ function reasonText(m, team, reason) {
   }
 }
 
-let captionTimer;
-function caption(team, title, detail, rally = null) {
-  const el = $('#caption');
-  const side = sideOf(S.match, team);
-  el.className = `caption ${side === 'R' ? 'from-right' : ''} ${team === 'B' ? 'team-b' : ''}`;
-  el.querySelector('b').textContent = title;
-  el.querySelector('span').textContent = detail;
-  const len = el.querySelector('.rally-len');
-  len.hidden = !(rally && rally.length > 1);
-  len.textContent = rally ? rallyText(rally.length) : '';
-  const chip = el.querySelector('.spin-chip');
-  chip.querySelector('span').textContent = spinChipText(rally);
-  chip.hidden = !chip.querySelector('span').textContent;
-  const map = el.querySelector('.mini-map');
-  map.hidden = !hasLandings(rally);
+// After a point, who won it and why takes the status's place in the bar until
+// the next rally starts (the spin and the shot map are in the replay).
+let noteTimer;
+function pointNote(title, detail, rally = null) {
+  const el = $('#note');
+  const b = document.createElement('b');
+  b.textContent = title;
+  const span = document.createElement('span');
+  span.textContent = ` ${detail}${rally && rally.length > 1 ? ` ${rallyText(rally.length)}.` : ''}`;
+  el.replaceChildren(b, span);
   el.hidden = false;
-  void el.offsetWidth;
-  el.classList.add('in');
-  if (!map.hidden) playRallyMap(map.querySelector('canvas'), rally);
-  clearTimeout(captionTimer);
-  captionTimer = setTimeout(() => {
-    el.classList.remove('in');
-    el.classList.add('out');
-    captionTimer = setTimeout(() => (el.hidden = true), 260);
-  }, map.hidden ? 2800 : 4200);
+  $('#status').hidden = true;
+  clearTimeout(noteTimer);
+  noteTimer = setTimeout(hideNote, 6000);
+}
+function hideNote() {
+  clearTimeout(noteTimer);
+  $('#note').hidden = true;
+  $('#status').hidden = false;
 }
 
 // ========================================================== shot maps ===
 
 const hasLandings = (r) => !!r && (r.shots.length > 0 || !!r.fault);
-const lastSpotT = (r) => Math.max(r.serve?.t ?? -Infinity, r.fault?.t ?? -Infinity, ...r.shots.map((s) => s.t));
-
-// The caption's map plays the rally back in about a second: each landing
-// drops in, in time with how the rally went.
-let mapAnim = 0;
-function playRallyMap(cv, rally) {
-  cancelAnimationFrame(mapAnim);
-  const span = Math.max(0.01, lastSpotT(rally) - rally.since);
-  const run = 1.1; // seconds on screen
-  const start = performance.now();
-  const frame = () => {
-    const { g, box } = prepCanvas(cv);
-    if (!box.w) return;
-    const f = mapFrame(box);
-    drawTable(g, f, rally.ends);
-    if (reduceMotion.matches) {
-      drawRally(g, f, rally);
-      return;
-    }
-    // The rings keep spreading after the last landing is in, then a clean frame.
-    const p = (performance.now() - start) / 1000 / run;
-    const settled = p > 1 + 0.5 / run;
-    drawRally(g, f, rally, settled ? {} : {
-      upTo: rally.since + Math.min(1, p) * span, now: rally.since + p * span, splash: (span / run) * 0.45,
-    });
-    if (!settled) mapAnim = requestAnimationFrame(frame);
-  };
-  frame();
-}
 
 // The end-of-game slate: every landing in those rallies, and how long they went.
 function slateMap(rallies) {
@@ -728,7 +729,7 @@ function slateMap(rallies) {
   requestAnimationFrame(() => {
     const { g, box: b } = prepCanvas(cv);
     if (!b.w) return;
-    const left = teamOn(S.match, 'L');
+    const left = S.held?.ends.L || teamOn(S.match, 'L'); // as the board shows them
     const f = mapFrame(b, 0.06);
     drawTable(g, f, { L: left, R: other(left) });
     drawPlacements(g, f, used, left);
@@ -743,10 +744,10 @@ function handleEvents(team, events) {
     referee.pause();
     banner(`${name} ${m.cfg.mode === 'doubles' ? 'win' : 'wins'} the match`,
       `Game by game, ${teamName(m, 'A')} first: ${m.games.map((x) => `${x.A}–${x.B}`).join(', ')}`, [
-        ['New match', () => { closeBanner(); freshMatch(); syncServer(); renderHud(); resumeAuto(); }],
+        ['New match', () => { closeBanner(); freshMatch(); syncServer(); renderHud({ animate: true }); resumeAuto(); }],
         ...replayAction(),
         ['Done', leaveStage],
-      ], { games: true, rallies: S.rallies });
+      ], { games: true, rallies: S.rallies, after: 900 });
     store.set('match', null);
     return;
   }
@@ -758,12 +759,12 @@ function handleEvents(team, events) {
     banner(`Game to ${name}, ${Math.max(game.A, game.B)}–${Math.min(game.A, game.B)}`,
       `${sw ? 'Change ends. ' : ''}${serverName(m, s)} serves first in game ${m.games.length + 1}.`,
       [[`Start game ${m.games.length + 1}`, () => { closeBanner(); resumeAuto(); }], ...replayAction()],
-      { games: true, rallies: S.rallies.filter((r) => r.game === m.games.length - 1) });
+      { games: true, rallies: S.rallies.filter((r) => r.game === m.games.length - 1), after: 900 });
   } else if (sw || ev('receiveOrder')) {
     referee.pause();
     const recv = ev('receiveOrder') ? ' The receiving pair swaps who receives.' : '';
     banner('Change ends', `First to ${m.cfg.target === 21 ? 10 : 5} in the last game.${recv}`,
-      [['Carry on', () => { closeBanner(); resumeAuto(); }], ...replayAction()]);
+      [['Carry on', () => { closeBanner(); resumeAuto(); }], ...replayAction()], { after: 700 });
   }
 }
 
@@ -779,36 +780,46 @@ function saveMatch() {
   store.set('match', S.match);
 }
 
-// flip: the team whose point card should flip; flipGames: whose games card.
-function renderHud({ flip = null, flipGames = null } = {}) {
+// animate: cards whose number changed flip over (up for a point, back for
+// an undo or a new game). deal: the cards come in one after another, as the
+// board first shows.
+function renderHud({ animate = false, deal = false } = {}) {
   const m = S.match;
   if (!m) return;
   const s = currentServer(m);
   const mo = moment(m);
   const turn = serveTurn(m);
+  const noGames = m.cfg.bestOf === 1 || m.cfg.endless;
+  $('#stand').classList.toggle('no-games', noGames);
+  // A finished game's score stays up until the next game starts.
+  const shown = S.held?.score || m.score;
+  const said = [];
   for (const side of ['L', 'R']) {
     const el = side === 'L' ? $('#sideL') : $('#sideR');
-    const team = teamOn(m, side);
+    const team = S.held?.ends[side] || teamOn(m, side);
     const swapped = !!el.dataset.team && el.dataset.team !== team;
     el.dataset.team = team;
     el.classList.toggle('team-b', team === 'B');
     const name = teamName(m, team);
     el.querySelector('.name').textContent = name;
-    el.setAttribute('aria-label', `${name}, ${m.score[team]} points. Tap to add a point.`);
-    setFlip(el.querySelector('.flip.big'), m.score[team], flip === team && !swapped);
-    setFlip(el.querySelector('.flip.small'), m.gamesWon[team], flipGames === team && !swapped);
-    el.querySelector('.games').hidden = m.cfg.bestOf === 1 || m.cfg.endless;
+    el.setAttribute('aria-label', `${name}, ${shown[team]} points. Tap to add a point.`);
+    said.push(`${name} ${shown[team]}`);
+    // Swapping ends slides the cards across rather than flipping them.
+    const flip = animate && !swapped;
+    if (S.dealt) {
+      const wait = deal ? (side === 'L' ? 0 : 330) : 0;
+      setCard(el.querySelector('.stack'), shown[team], { animate: flip, delay: wait });
+      setCard($(side === 'L' ? '#gamesL' : '#gamesR'), m.gamesWon[team], { animate: flip, delay: wait + 110 });
+    }
 
-    const serving = s.team === team && !m.over;
-    const serveTag = el.querySelector('.tag.serve');
-    serveTag.classList.toggle('show', serving);
+    const serving = s.team === team && !m.over && !S.held?.score;
+    el.classList.toggle('serving', serving);
     if (serving) {
       const count = turn.of > 1 ? `serve ${turn.n} of ${turn.of}` : 'serve';
       const who = m.cfg.mode === 'doubles' ? `${playerName(m, s.player)}, ${count}` : count;
-      serveTag.querySelector('span').textContent = who[0].toUpperCase() + who.slice(1);
+      el.querySelector('.serve span').textContent = who[0].toUpperCase() + who.slice(1);
     }
-
-    const tag = el.querySelector('.tag.moment');
+    const tag = el.querySelector('.moment');
     const label = mo.gamePoint === team ? (mo.matchPoint ? 'Match point' : 'Game point') : '';
     if (tag.textContent !== label) {
       tag.textContent = label;
@@ -816,22 +827,31 @@ function renderHud({ flip = null, flipGames = null } = {}) {
       if (label) { void tag.offsetWidth; tag.classList.add('show'); }
       tag.classList.toggle('match', mo.matchPoint && !!label);
     }
-
     if (swapped && !reduceMotion.matches) {
       el.classList.remove('swap');
       void el.offsetWidth;
       el.classList.add('swap');
     }
+
+    // The camera view's columns.
+    const mini = $(side === 'L' ? '#miniL' : '#miniR');
+    mini.querySelector('.name').textContent = name;
+    setCard(mini.querySelector('.stack'), shown[team], { animate: flip && S.view === 'camera' });
+    mini.querySelector('.mini-games').textContent = noGames ? '' : `Games ${m.gamesWon[team]}`;
+    mini.classList.toggle('serving', serving);
   }
   const single = m.cfg.bestOf === 1;
   if (m.cfg.endless) {
     $('#gameNo').textContent = 'Rally mode';
-    $('#bestOf').textContent = m.longest ? `(longest rally: ${m.longest})` : '';
+    $('#bestOf').textContent = m.longest ? `Longest rally ${m.longest}` : '';
   } else {
-    $('#gameNo').textContent = m.over ? 'Final' : single ? 'One game' : `Game ${m.games.length + 1}`;
-    $('#bestOf').textContent = single ? '' : `(best of ${m.cfg.bestOf})`;
+    const done = S.held?.score ? 1 : 0; // the game just won is still up
+    $('#gameNo').textContent = m.over ? 'Final' : single ? 'One game' : `Game ${m.games.length + 1 - done}`;
+    $('#bestOf').textContent = single ? '' : `Best of ${m.cfg.bestOf}`;
   }
-  $('#deuce').hidden = !mo.deuce;
+  $('#deuce').hidden = !mo.deuce || !!S.held?.score;
+  const text = said.join(', ');
+  if ($('#scoreText').textContent !== text) $('#scoreText').textContent = text;
   renderStatus();
 }
 
@@ -849,6 +869,7 @@ function renderStatus() {
   switch (referee.state) {
     case 'ready': return setStatus(who, 'ready');
     case 'live': {
+      if (!$('#note').hidden) hideNote(); // the next rally is on
       const n = referee.shotsIn;
       return setStatus(n ? `Rally: ${n} ${n === 1 ? 'shot' : 'shots'}` : 'Rally', 'live');
     }
@@ -872,10 +893,18 @@ function toast(text, ms = 2600) {
   toastTimer = setTimeout(() => (el.hidden = true), ms);
 }
 
-// Full-width slate. opts.games shows each end's games won, split by the net.
-let bannerTimer;
+// Full-width slate. opts.games shows each end's games won, split by the net;
+// opts.after waits that many milliseconds first, so the cards can be seen
+// flipping (play is held from the start).
+let bannerTimer, slateTimer;
 function banner(title, text, actions, opts = {}) {
   S.bannerOpen = true;
+  clearTimeout(bannerTimer);
+  clearTimeout(slateTimer);
+  if (opts.after) slateTimer = setTimeout(() => showSlate(title, text, actions, opts), opts.after);
+  else showSlate(title, text, actions, opts);
+}
+function showSlate(title, text, actions, opts) {
   const b = $('#banner');
   b.querySelector('h2').textContent = title;
   b.querySelector('p').textContent = text;
@@ -887,8 +916,9 @@ function banner(title, text, actions, opts = {}) {
   b.classList.remove('with-map');
   if (opts.rallies && S.match) slateMap(opts.rallies);
   if (opts.games && S.match) {
+    // The players are where the board behind shows them until they move.
     for (const [side, cls] of [['L', '.l'], ['R', '.r']]) {
-      const team = teamOn(S.match, side);
+      const team = S.held?.ends[side] || teamOn(S.match, side);
       const half = table.querySelector(cls);
       half.classList.toggle('team-b', team === 'B');
       half.querySelector('.nm').textContent = teamName(S.match, team);
@@ -910,7 +940,6 @@ function banner(title, text, actions, opts = {}) {
   void band.offsetWidth;
   band.style.animation = '';
   b.hidden = false;
-  clearTimeout(bannerTimer);
   // The demo carries on by itself (after any replay being watched), leaving
   // longer to look at a shot map.
   if (S.source === 'demo' && S.match && !S.match.over) {
@@ -924,7 +953,26 @@ function banner(title, text, actions, opts = {}) {
 function closeBanner() {
   S.bannerOpen = false;
   clearTimeout(bannerTimer);
+  clearTimeout(slateTimer);
   $('#banner').hidden = true;
+  // Play goes on: the cards go back to love for the next game, then the
+  // players change ends if they're due to.
+  const held = S.held;
+  if (!held) return;
+  S.held = null;
+  if ($('#stage').hidden || !S.match) return;
+  const moving = ['L', 'R'].some((side) => held.ends[side] !== teamOn(S.match, side));
+  if (held.score && moving && !reduceMotion.matches) {
+    S.held = { score: null, ends: held.ends };
+    renderHud({ animate: true });
+    setTimeout(() => {
+      if (S.held?.ends !== held.ends) return; // undone, or left, meanwhile
+      S.held = null;
+      renderHud({ animate: true });
+    }, 1100); // once the last card is down
+  } else {
+    renderHud({ animate: true });
+  }
 }
 
 // Tap (or press Enter on) a counter to add a point by hand.
@@ -949,10 +997,8 @@ $('#btnUndo').onclick = () => {
   closeBanner();
   syncServer();
   resumeAuto();
-  // Flip the card back if the undo stays within the same game.
-  const sameGame = before.games.length === S.match.games.length;
-  const changed = sameGame ? ['A', 'B'].find((t) => before.score[t] !== S.match.score[t]) : null;
-  renderHud({ flip: changed });
+  // The card comes back over the top.
+  renderHud({ animate: true });
   toast('Last point undone');
 };
 $('#btnLet').onclick = () => {
@@ -1192,7 +1238,7 @@ function closeCalib() {
   configureTracker();
   syncServer();
   resumeAuto();
-  renderHud();
+  dealIn();
   // Once a session, say so if the camera is too slow for spin estimates.
   const fps = Math.round(S.steadyFps);
   if (fps > 0 && fps < SPIN_FPS && !S.fpsWarned) {
@@ -1469,7 +1515,7 @@ async function calibrateDemo() {
   S.calibrating = false;
   syncServer();
   referee.start(now());
-  renderHud();
+  dealIn();
   updateDemoBadge();
   toast('Demo table. Scoring is automatic.', 3000);
 }
