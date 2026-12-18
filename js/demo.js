@@ -9,6 +9,7 @@ const MASS = 0.0027;
 const K_AIR = (1.2 * Math.PI * R * R) / (2 * MASS); // air force per (coefficient x speed²), per metre
 const STEP = 1 / 240; // physics step (s)
 const TL = 2.74, TW = 1.525, NET_H = 0.1525;
+const WALL_Y = TW + 2.5; // the wall behind the table (m)
 const rand = (a, b) => a + Math.random() * (b - a);
 const opp = (s) => (s === 'L' ? 'R' : 'L');
 // The tests also run the simulation in workers, where there is no document.
@@ -136,6 +137,15 @@ export class DemoTable {
     const fw = norm(sub(T, C));
     const rt = norm(cross(fw, [0, 0, 1]));
     this.cam = { C, fw, rt, up: cross(rt, fw) };
+    this.home = this.cam;
+    // Where the wall meets the floor behind the table: put so that it is
+    // where the room's colours change (0.555 of the way down) from where
+    // the camera starts, so a moved camera sees the room move too.
+    {
+      const a = WALL_Y - C[1], t = (360 - 0.555 * 720) / this.f;
+      const { fw: f, up: u } = this.cam;
+      this.wallZ = C[2] + (a * (t * f[1] - u[1])) / (u[2] - t * f[2]);
+    }
     this.ball = { p: [0, 0, -5], v: [0, 0, 0], w: [0, 0, 0], visible: false };
     this.air = { cd: 0.45, cl: 1 };
     this.table = { e: 0.88, mu: 0.25 };
@@ -156,6 +166,22 @@ export class DemoTable {
     this.rallies = 0; // serves so far
     this.scheduled = null;
     this.waitPlan(2.0);
+  }
+
+  // Move the camera from where it started, like a phone that slips or is
+  // put back a little differently (for testing the table lock): dx along
+  // the table, dy further back, dz up (metres); yaw, pitch (up) and roll
+  // in degrees.
+  setPose({ dx = 0, dy = 0, dz = 0, yaw = 0, pitch = 0, roll = 0 } = {}) {
+    const { C, fw, rt, up } = this.home;
+    const rad = Math.PI / 180;
+    const z = [0, 0, 1];
+    let f = rotate(fw, z, yaw * rad), r = rotate(rt, z, yaw * rad), u = rotate(up, z, yaw * rad);
+    f = rotate(f, r, pitch * rad);
+    u = rotate(u, r, pitch * rad);
+    r = rotate(r, f, roll * rad);
+    u = rotate(u, f, roll * rad);
+    this.cam = { C: [C[0] + dx, C[1] - dy, C[2] + dz], fw: f, rt: r, up: u };
   }
 
   project([x, y, z]) {
@@ -487,14 +513,26 @@ export class DemoTable {
   draw() {
     const c = this.ctx;
     const P = (x, y, z) => this.project([x, y, z]);
-    // Room
+    // Room: the wall, and the floor in front of it. (Turned and moved with
+    // the line where they meet, for a camera that has moved.)
     const g = c.createLinearGradient(0, 0, 0, 720);
     g.addColorStop(0, '#5d6066');
     g.addColorStop(0.55, '#4a4c50');
     g.addColorStop(0.56, '#6b5a48');
     g.addColorStop(1, '#4b3e31');
     c.fillStyle = g;
-    c.fillRect(0, 0, 1280, 720);
+    if (this.cam === this.home) c.fillRect(0, 0, 1280, 720);
+    else {
+      const [u1, v1] = P(TL / 2 - 3, WALL_Y, this.wallZ), [u2, v2] = P(TL / 2 + 3, WALL_Y, this.wallZ);
+      const ang = Math.atan2(v2 - v1, u2 - u1);
+      const vc = v1 + ((640 - u1) * (v2 - v1)) / (u2 - u1 || 1e-9);
+      c.save();
+      c.translate(640, vc);
+      c.rotate(ang);
+      c.translate(-640, -0.555 * 720);
+      c.fillRect(-800, -800, 2880, 2320);
+      c.restore();
+    }
     // Legs
     c.strokeStyle = '#202226';
     c.lineWidth = 6;
@@ -736,3 +774,8 @@ const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const norm = (a) => { const l = Math.hypot(...a); return a.map((v) => v / l); };
+// v turned by angle a (radians) about the unit axis k.
+const rotate = (v, k, a) => {
+  const c = Math.cos(a), s = Math.sin(a), kv = cross(k, v), d = dot(k, v) * (1 - c);
+  return [v[0] * c + kv[0] * s + k[0] * d, v[1] * c + kv[1] * s + k[1] * d, v[2] * c + kv[2] * s + k[2] * d];
+};

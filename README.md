@@ -337,7 +337,8 @@ These make the biggest difference to scoring, most first:
 - **60 fps.** The setup panel shows the rate the camera is giving. Phones
   often drop to 30 in dim light.
 - **A steady stand.** Rest the phone on something solid. If the picture
-  shakes, the app says so.
+  shakes, the app says so. A phone that gets knocked is fine: the outline
+  follows the table (see [When the phone can't stay put](#when-the-phone-cant-stay-put)).
 - **Shirts that aren't the ball's colour.** The app can follow a white shirt
   instead of a white ball. The ITTF's competition rules ask for this too.
 - **A clear view.** Nobody standing between the phone and the table.
@@ -384,6 +385,52 @@ matches of 150 seconds, one on each table colour:
 The pixels are in the 480-pixel-wide picture the app works on. The shot map
 and spin estimate weren't checked at these distances; both lean on the
 corners, so expect them to be rougher.
+
+### When the phone can't stay put
+
+You don't need to hold the phone still while you set up, or put it back
+exactly where it was:
+
+- **The picture pauses when you touch it.** In setup, the moment you touch
+  the picture it holds still, with a **Picture paused** tag. Place or drag
+  the corners on the paused picture while the phone wobbles in your hand. It
+  stays paused through **Tap the 4 corners** and **Adjust** until you finish
+  or press **Done**; a single drag from the setup panel lets go with your
+  finger.
+- **Then the outline finds the table again.** Back on the live picture, the
+  app matches the table's edges and lines against the paused picture and
+  moves the outline to where the table now is. So you can set the corners
+  with the phone in your hand, then put it on its stand.
+- **A knock during play is followed too.** If the phone moves, the outline
+  moves with the table. A rally under way when it happens isn't scored, and
+  the app says so; add that point by hand.
+- **If the table can't be found** (the phone fell over, or points away), the
+  app stops scoring, the outline turns dashed, and it says **Lost the
+  table**. Point the phone back at the table and scoring carries on, or tap
+  the table in setup to find it again.
+- **It remembers.** The picture the corners were set on is kept with the
+  table, so after restarting the app it finds the table again even if the
+  phone stands a little differently.
+
+It follows the table top only. The net stands above the table, so when the
+phone moves sideways it shifts against the table top; the match leans on it
+lightly, and on the table's ends and lines more.
+
+In the simulation, the phone was turned, tipped and moved by up to 9° and
+15 cm between setting the corners and matching. The pixels are in the
+480-pixel-wide picture:
+
+| Conditions | Found again | Typical error | Worst error |
+| --- | --- | --- | --- |
+| Clear view | 45 of 48 | 0.3 pixels | 1.0 pixels |
+| Players, glare and grain | 38 of 48 | 0.4 pixels | 1.8 pixels |
+
+None was put in the wrong place. The misses were the biggest moves, and,
+with players standing in front of the table's ends, a few moves the app
+couldn't confirm. In the app a miss leaves the outline where it was and the
+app keeps looking. In the demo, with the camera knocked twice during a match
+(up to 5° and 8 cm), the outline kept to the table as well as before the
+knocks, and all 13 points in that match went to the right player.
 
 ## How well it scores
 
@@ -468,7 +515,8 @@ npm test
 
 This runs the unit tests in Node: scoring rules, the referee (with the
 missed-bounce rules), the table's corners from its outline (and its hidden
-ends from the edges that can be seen), the replay
+ends from the edges that can be seen), the table lock (finding a drawn table
+again after the view turns, shifts or tips), the replay
 buffer and clip timing, rally records and rally length, bat hit detection,
 and the spin estimate (the camera model, ball flight and bounce, and fits of
 made-up shots with known spin).
@@ -592,6 +640,17 @@ With the phone close to the table:
 - **Keep the phone in line with the net.** From well off to one side, working
   out the hidden ends can fail or come out wrong.
 
+When the phone moves:
+
+- **The table needs edges and lines to match on.** A table that looks much
+  like the floor, in a dim room, may give too little; then the app takes the
+  camera to stay put, as if there were no lock.
+- **A very big move** (more than a fifth of the picture) may not be found.
+  Point the phone back at the table, or tap the table in setup.
+- **After a big sideways move, check the net line.** The table top is
+  followed exactly, but a slightly wrong outline is possible when little of
+  the table's ends is in view.
+
 Most wrong calls come from bounces the camera missed. These make that more
 likely:
 
@@ -618,6 +677,7 @@ likely:
 | `js/shotmap.js` | Draws the top-down table and the shot maps |
 | `js/spin.js` | Spin estimate: the camera from the table corners, ball flight and bounce, fitting each shot |
 | `js/geometry.js` | Maps between camera pixels and the table surface; works out the camera, and the corners it can't see, from the table's edges |
+| `js/lock.js` | The table lock: finds the table again in each new picture, so the outline follows a phone that moves |
 | `js/demo.js` | The simulated table for demo mode |
 | `js/replay.js` | Keeps recent frames and ball positions, cuts each point's clip |
 | `js/replay-worker.js` | Turns frames into JPEGs off the main thread |

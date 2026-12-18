@@ -9,6 +9,7 @@ import { rallyText, rallyStats } from './rally.js';
 import { mapFrame, drawTable, drawPlacements, prepCanvas } from './shotmap.js';
 import { cameraModel, rallySpin, SPIN_FPS } from './spin.js';
 import { buildStack, setCard, blankCard } from './board.js';
+import { TableLock, frameMove } from './lock.js';
 
 const $ = (s) => document.querySelector(s);
 const store = {
@@ -52,6 +53,13 @@ const S = {
   // round it (null: filling the view), a corner or the net being dragged,
   // and the camera's lenses (the table step offers a wider one).
   fit: null, grab: null, lenses: [], lens: null,
+  // The table lock: the table's corners are kept in the pixels of the
+  // picture they were set on (the reference); lockH carries them to where
+  // the table is in the live picture (null: the same place). lockOk is
+  // false once the table can't be found. While corners are placed the
+  // picture is held still: `still` is the paused picture.
+  refImg: null, lockH: null, lockGuess: null, lockOk: true, lockMiss: 0, lockAt: 0, lockLostAt: 0, lockSearch: false,
+  still: null,
 };
 
 const video = $('#video');
@@ -62,6 +70,7 @@ const pctx = proc.getContext('2d', { willReadFrequently: true });
 const maskCanvas = document.createElement('canvas');
 const mctx = maskCanvas.getContext('2d');
 const tracker = new BallTracker();
+const lock = new TableLock();
 const referee = new Referee({
   rallyTimeout: settings.rallyTimeout,
   onPoint: (side, reason, rally) => award(teamOn(S.match, side), reason, side, rally),
@@ -244,8 +253,15 @@ async function enterStage(source, file) {
     return;
   }
   setupProc();
+  // The camera's table may come with the picture it was set on: wait for
+  // it, rather than take this one.
+  S.refLoading = source === 'camera';
   startLoops();
-  if (source === 'camera') await findLenses();
+  if (source === 'camera') {
+    await findLenses();
+    await loadRef();
+    S.refLoading = false;
+  }
   if (source === 'demo') {
     await calibrateDemo();
   } else {
@@ -323,6 +339,9 @@ function leaveStage() {
   video.srcObject = null;
   referee.pause();
   if (S.tool === 'corners' || S.tool === 'adjust') hideBar();
+  S.still = null;
+  dropRef();
+  S.refLoading = false;
   S.grab = null;
   S.lenses = [];
   S.lens = null;
@@ -339,24 +358,35 @@ function leaveStage() {
 $('#btnExit').onclick = leaveStage;
 
 function setupProc() {
+  const was = [S.procW, S.procH];
   S.vw = video.videoWidth;
   S.vh = video.videoHeight;
   S.procW = Math.min(480, S.vw);
   S.procH = Math.round((S.procW * S.vh) / S.vw);
   proc.width = S.procW;
   proc.height = S.procH;
+  // A picture of another shape (the phone turned): the reference picture
+  // no longer fits, and the next picture takes its place.
+  if (S.refImg && (was[0] !== S.procW || was[1] !== S.procH)) dropRef();
   configureTracker();
 }
 
-function cornersPx() {
+// The table's corners in the reference picture's pixels (where they were set).
+function refCornersPx() {
   if (!calib?.corners) return null;
   const c = {};
   for (const k of ['nl', 'nr', 'fr', 'fl']) c[k] = [calib.corners[k][0] * S.procW, calib.corners[k][1] * S.procH];
   return c;
 }
+const mapCorners = (c, H) => (c && H ? Object.fromEntries(Object.entries(c).map(([k, p]) => [k, applyH(H, ...p)])) : c);
+// Where the table is in the live picture, which the tracker watches.
+const liveCornersPx = () => mapCorners(refCornersPx(), S.lockH);
+// Where it is in the picture on screen: the paused one while corners are
+// placed (the reference), else the live one.
+const cornersPx = () => (S.still ? refCornersPx() : liveCornersPx());
 
 function configureTracker() {
-  const corners = cornersPx();
+  const corners = liveCornersPx();
   if (!corners || !calib.ball || !S.procW) { tracker.ready = false; return; }
   tracker.setup({
     procW: S.procW, procH: S.procH, corners, ballRGB: calib.ball,
@@ -408,6 +438,7 @@ function processFrame() {
   S.lastFrameTime = t;
   S.frames++; // for the frame rate in the setup sheet
   pctx.drawImage(video, 0, 0, S.procW, S.procH);
+  runLock(t);
   const res = tracker.ready ? trackFrame(t) : null;
   // Instant replay: keep this frame and where the ball was in it.
   replays.capture(video, t);
@@ -423,18 +454,20 @@ function trackFrame(t) {
   S.blobs = res.blobs;
   if (res.ball) S.trail.push({ x: res.ball.x, y: res.ball.y, t });
   while (S.trail.length && t - S.trail[0].t > 0.45) S.trail.shift();
+  // Nothing is scored while the table can't be found.
+  const scoring = !S.calibrating && S.auto && S.lockOk;
   for (const ev of res.events) {
     if (ev.type === 'bounce') {
       S.marks.push({ kind: ev.inTable ? 'in' : 'out', x: ev.x, y: ev.y, t });
-      if (!S.calibrating && S.auto) {
+      if (scoring) {
         referee.onEvent(ev);
         if (referee.state === 'live') renderStatus(); // the shot count
       }
     } else if (ev.type === 'hit') {
       S.marks.push({ kind: 'hit', x: ev.x, y: ev.y, t });
-      if (!S.calibrating && S.auto) referee.onEvent(ev);
+      if (scoring) referee.onEvent(ev);
     } else if (ev.type === 'cross') {
-      if (!S.calibrating && S.auto) referee.onEvent(ev);
+      if (scoring) referee.onEvent(ev);
     }
   }
   while (S.marks.length && t - S.marks[0].t > 2.5) S.marks.shift();
@@ -453,6 +486,188 @@ function paintMask() {
     }
   }
   mctx.putImageData(img, 0, 0);
+}
+
+// ========================================================== table lock ===
+// The phone needn't stay put. The table's corners are set on one picture,
+// the reference: a still taken the moment the screen is touched, so a phone
+// held in the hand can wobble while they're placed. Each new picture is
+// matched against it (lock.js), so the outline follows the table when the
+// phone moves, and scoring waits while the table can't be found.
+
+const LOCK_EVERY = { setup: 0.15, between: 0.3, rally: 0.6 }; // seconds between looks
+const LOST_AFTER = { setup: 0.6, between: 1.2, rally: 2.5 }; // seconds without the table
+const MOVE_ENOUGH = { setup: 0.5, between: 1.5, rally: 4 }; // pixels moved before the outline follows
+
+function runLock(t) {
+  if (!calib?.corners || S.replayOpen || S.refLoading) return;
+  const phase = S.calibrating ? 'setup' : referee.state === 'live' ? 'rally' : 'between';
+  if (t - S.lockAt < LOCK_EVERY[phase]) return;
+  S.lockAt = t;
+  const img = pctx.getImageData(0, 0, S.procW, S.procH);
+  // No reference yet (a table set before there was a lock, or the picture
+  // changed shape): the table is where its corners say in this picture.
+  if (!S.refImg) return setRef(img);
+  if (!lock.ref) return; // too little to match on: the camera is taken to stay put
+  const res = lock.align(img, S.lockGuess || S.lockH, { search: S.lockSearch });
+  // Still where it was, though too little of it shows to be sure (a player
+  // in front of an end, say): keep it there.
+  const same = res?.likely && res.fitAlong > 0.5 && frameMove(res.H, S.lockH, S.procW, S.procH) < 1.5;
+  if (res?.ok || same) {
+    S.lockMiss = 0;
+    S.lockLostAt = 0;
+    S.lockSearch = false;
+    S.lockGuess = res.H;
+    if (res.ok) moveTable(res.H, phase);
+    if (!S.lockOk) foundTable();
+    return;
+  }
+  S.lockGuess = null;
+  S.lockMiss++;
+  S.lockSearch = S.lockMiss >= 2; // not where it was: look further afield
+  S.lockLostAt ||= t;
+  if (S.lockOk && t - S.lockLostAt >= LOST_AFTER[phase]) lostTable();
+}
+
+// The table is at H in the live picture: the outline follows once it has
+// moved enough to matter. In the middle of a rally only a big move counts,
+// and that rally can't be scored.
+function moveTable(H, phase) {
+  if (frameMove(H, S.lockH, S.procW, S.procH) < MOVE_ENOUGH[phase]) return;
+  S.lockH = H;
+  if (phase === 'rally') {
+    referee.interrupt(now());
+    toast('The camera moved, so that rally wasn\u2019t scored.', 3200);
+  }
+  configureTracker();
+}
+
+function lostTable() {
+  S.lockOk = false;
+  if (!S.calibrating) {
+    referee.pause();
+    toast('Lost the table. Point the camera back at it.', 4000);
+  }
+  renderStatus();
+  if (S.calibrating) renderCalib();
+}
+function foundTable() {
+  S.lockOk = true;
+  configureTracker();
+  if (S.calibrating) { renderStatus(); renderCalib(); } else resumeAuto();
+}
+
+// img (a picture at the processing size) becomes the reference: the table
+// is where the corners are now, in it.
+function setRef(img) {
+  const moved = !!S.lockH;
+  S.refImg = img;
+  S.lockH = S.lockGuess = null;
+  updateRef();
+  if (moved) configureTracker();
+}
+// After the corners change: match on the table where they now are.
+function updateRef() {
+  const c = refCornersPx();
+  if (!c || !S.refImg) return;
+  lock.setReference(S.refImg, c); // false if too little to match on: the camera is taken to stay put
+  S.lockOk = true;
+  S.lockMiss = 0;
+  S.lockLostAt = 0;
+  saveRef();
+}
+function dropRef() {
+  lock.clear();
+  S.refImg = null;
+  S.lockH = S.lockGuess = null;
+  S.lockOk = true;
+  S.lockMiss = 0;
+  S.lockLostAt = 0;
+}
+
+// The reference becomes another picture, in which the old one's table is
+// at M: the corners, and the ones kept for undo, move with it.
+function rebase(M) {
+  const move = (u) => toUnit(mapCorners(Object.fromEntries(Object.entries(u).map(([k, [x, y]]) => [k, [x * S.procW, y * S.procH]])), M));
+  const lens = S.lens ?? calib.lens ?? null;
+  calib = { ...calib, corners: move(calib.corners) };
+  tableHistory = tableHistory.map((st) => (st.corners && (st.lens ?? null) === lens ? { ...st, corners: move(st.corners) } : st));
+}
+
+// Hold the picture still from the moment the screen is touched. The paused
+// picture becomes the reference, the corners moving onto it from wherever
+// the table had got to; and everything placed is placed on it.
+function pausePicture() {
+  if (S.still || !S.procW || !video.videoWidth) return;
+  const big = document.createElement('canvas');
+  big.width = Math.min(1280, S.vw);
+  big.height = Math.round((big.width * S.vh) / S.vw);
+  big.getContext('2d').drawImage(video, 0, 0, big.width, big.height);
+  const small = document.createElement('canvas');
+  small.width = S.procW;
+  small.height = S.procH;
+  const g = small.getContext('2d', { willReadFrequently: true });
+  g.drawImage(big, 0, 0, S.procW, S.procH);
+  const img = g.getImageData(0, 0, S.procW, S.procH);
+  S.still = { canvas: big, img };
+  if (!calib?.corners) { // nothing set yet: what is set, is set on this picture
+    dropRef();
+    S.refImg = img;
+    return;
+  }
+  if (!S.refImg) return setRef(img); // no reference yet: the table is where its corners say, here
+  let M = S.lockH;
+  if (lock.ref) {
+    const res = lock.align(img, S.lockGuess || S.lockH);
+    if (res?.ok) M = res.H;
+  }
+  if (frameMove(M, null, S.procW, S.procH) < 0.5) return; // the reference's view: it stays
+  rebase(M);
+  setRef(img);
+  saveCalib();
+}
+// Back to the live picture: find the table in it, however far the phone
+// went meanwhile.
+function resumePicture() {
+  if (!S.still) return;
+  S.still = null;
+  S.lockAt = 0;
+  S.lockGuess = null;
+  S.lockSearch = true;
+  showLoupe(null);
+}
+
+// The reference picture is kept with the table (camera only), so the table
+// is found again next time, wherever the phone is put.
+function saveRef() {
+  if (S.source !== 'camera' || !S.refImg) return;
+  try {
+    const c = document.createElement('canvas');
+    c.width = S.refImg.width;
+    c.height = S.refImg.height;
+    c.getContext('2d').putImageData(S.refImg, 0, 0);
+    store.set('tableRef', { url: c.toDataURL('image/jpeg', 0.85), w: c.width, h: c.height, lens: S.lens ?? null });
+  } catch {}
+}
+async function loadRef() {
+  const r = store.get('tableRef', null);
+  if (!r || !calib?.corners || r.w !== S.procW || r.h !== S.procH || (r.lens ?? null) !== (S.lens ?? null)) return;
+  try {
+    const im = new Image();
+    im.src = r.url;
+    await im.decode();
+    if (S.refImg || !calib?.corners) return; // one was set meanwhile
+    const c = document.createElement('canvas');
+    c.width = r.w;
+    c.height = r.h;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(im, 0, 0);
+    S.refImg = g.getImageData(0, 0, r.w, r.h);
+    S.lockH = S.lockGuess = null;
+    lock.setReference(S.refImg, refCornersPx());
+    S.lockSearch = true; // the phone may be anywhere now
+    S.lockAt = 0;
+  } catch {}
 }
 
 // The corners tapped so far, numbered, joined in the order they were tapped,
@@ -605,8 +820,11 @@ function drawOverlay() {
     c.rect(rect.x, rect.y, rect.w, rect.h);
     c.clip();
   }
+  // The paused picture, over the live one.
+  if (S.still) c.drawImage(S.still.canvas, rect.x, rect.y, rect.w, rect.h);
 
-  if (S.calibrating && tracker.ready && $('#showMask').checked) {
+  // (The tracker's view is of the live picture.)
+  if (S.calibrating && tracker.ready && !S.still && $('#showMask').checked) {
     const r = tracker.roi;
     const [x, y] = toScreen(rect, r.x, r.y);
     c.globalAlpha = 0.9;
@@ -622,10 +840,16 @@ function drawOverlay() {
     if (S.grab?.kind === 'corner') drawGuides(c, corners, S.grab.key, rect, W + H);
     c.lineWidth = S.calibrating ? 2.5 : 1.5;
     c.strokeStyle = S.calibrating ? '#fff' : 'rgba(255,255,255,.32)';
+    // Dashed while the table can't be found: where it was last seen.
+    if (!S.lockOk) {
+      c.setLineDash([8, 6]);
+      c.strokeStyle = orange(S.calibrating ? 0.95 : 0.7);
+    }
     c.beginPath();
     q.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)));
     c.closePath();
     c.stroke();
+    c.setLineDash([]);
     const toImage = tableHomographies(corners).toImage;
     if (toImage) {
       // The net, carried on upward (the camera is level with the net).
@@ -642,7 +866,7 @@ function drawOverlay() {
       c.stroke();
       c.setLineDash([]);
     }
-    if (S.calibrating && tracker.ready) {
+    if (S.calibrating && tracker.ready && !S.still) {
       const r = tracker.roi;
       const [x, y] = toScreen(rect, r.x, r.y);
       c.lineWidth = 1;
@@ -723,7 +947,28 @@ function drawOverlay() {
     }
     c.globalAlpha = 1;
   }
+  if (S.still) drawPausedTag(c, rect);
   c.restore();
+}
+
+// On the paused picture, top left: a tag saying it's paused.
+function drawPausedTag(c, rect) {
+  const text = 'Picture paused';
+  c.font = 'italic 800 12px Archivo, "Helvetica Neue", Arial, sans-serif';
+  const w = c.measureText(text).width + 36, h = 24;
+  const x = rect.x + 10, y = rect.y + 10;
+  c.fillStyle = 'rgba(8,26,56,.9)';
+  c.beginPath();
+  if (c.roundRect) c.roundRect(x, y, w, h, 3);
+  else c.rect(x, y, w, h);
+  c.fill();
+  c.fillStyle = ORANGE;
+  c.fillRect(x + 10, y + 7, 3, 10);
+  c.fillRect(x + 16, y + 7, 3, 10);
+  c.fillStyle = '#fff';
+  c.textAlign = 'left';
+  c.textBaseline = 'middle';
+  c.fillText(text, x + 26, y + h / 2 + 0.5);
 }
 
 // Past the picture's edge, while setting up: a dark hatched border, so a
@@ -1073,6 +1318,7 @@ function renderStatus() {
     : `${teamName(m, s.team)} to serve`;
   if (!S.auto) return setStatus(`Scoring by hand. ${who}`, 'paused');
   if (!tracker.ready) return setStatus('Set up the view to score automatically', 'paused');
+  if (!S.lockOk) return setStatus('Lost the table. Point the camera back at it', 'paused');
   switch (referee.state) {
     case 'ready': return setStatus(who, 'ready');
     case 'live': {
@@ -1412,7 +1658,9 @@ function renderCalib() {
   const by = calib?.cornersBy;
   $('#stepTable .hint').textContent = !hasTable
     ? 'Tap the table top, or tap its 4 corners.'
-    : by === 'estimate'
+    : !S.lockOk
+      ? 'Can\u2019t see the table where it was. Point the camera at it, or tap the table to find it again.'
+      : by === 'estimate'
       ? `It runs off the picture, so its ends are estimated. Check that the dashed line sits on the net.${wide ? ` The ${wide.label} lens can show all of it.` : ''}`
       : by === 'taps'
         ? 'Set from your 4 corners.'
@@ -1450,6 +1698,7 @@ $('#calibDone').onclick = () => closeCalib();
 
 function closeCalib() {
   if (!calib?.corners || !calib?.ball) return toast('Find the table and the ball first');
+  resumePicture();
   saveCalib();
   S.calibrating = false;
   $('#stage').classList.remove('calibrating');
@@ -1483,6 +1732,7 @@ function rememberTable(state = tableState()) {
 function setTable(st) {
   calib = { ...(calib || {}), corners: st.corners, cornersBy: st.cornersBy, table: st.table, lens: st.lens ?? S.lens ?? null };
   configureTracker();
+  updateRef();
 }
 function saveCalib() {
   if (S.source === 'demo') return; // the demo's table is its own
@@ -1584,6 +1834,9 @@ async function useLens(key, { remember = true } = {}) {
   }
   lensBusy = false;
   S.lens = key;
+  // Another lens sees another picture: the next one is the reference.
+  resumePicture();
+  dropRef();
   if (remember) rememberTable(before);
   // The table is somewhere else in another lens's picture.
   setTable({ corners: null, cornersBy: null, table: null, lens: key });
@@ -1609,7 +1862,7 @@ async function switchCamera(lens) {
 }
 
 function resumeAuto() {
-  if (S.auto && tracker.ready && !S.calibrating && !S.match?.over) referee.start(now());
+  if (S.auto && tracker.ready && S.lockOk && !S.calibrating && !S.match?.over) referee.start(now());
   renderStatus();
 }
 
@@ -1675,6 +1928,7 @@ function hideBar() {
   S.tool = calib?.corners ? (calib.ball ? null : 'ball') : 'table';
   S.grab = null;
   S.adjustWhy = null;
+  resumePicture();
   showLoupe(null);
   $('#cornerBar').hidden = true;
   $('#stage').classList.remove('placing');
@@ -1687,7 +1941,7 @@ function renderCornerBar() {
   if (S.tool === 'corners') {
     const n = S.cornerTaps.length;
     bar.querySelector('b').textContent = `Corner ${Math.min(4, n + 1)} of 4`;
-    bar.querySelector('span').textContent = 'Touch a corner of the table top, slide until the cross sits on it, then let go. One the camera can\u2019t see goes in the border.';
+    bar.querySelector('span').textContent = 'Touch a corner of the table top, slide until the cross sits on it, then let go. The picture holds still from your first touch. One the camera can\u2019t see goes in the border.';
     $('#cornerUndo').disabled = n === 0;
     $('#cornerCancel').textContent = 'Cancel';
   } else {
@@ -1695,7 +1949,7 @@ function renderCornerBar() {
     bar.querySelector('span').textContent = netHandle()
       ? (S.adjustWhy === 'estimate' ? 'Its ends are off the picture, so they\u2019re estimated. ' : '')
         + 'Slide the net handle onto the net, or drag a corner.'
-      : 'Drag each corner onto the table\u2019s corner. A corner can go past the picture\u2019s edge.';
+      : 'Drag each corner onto the table\u2019s corner. The picture holds still from your first touch. A corner can go past the picture\u2019s edge.';
     $('#cornerUndo').disabled = !tableHistory.length;
     $('#cornerCancel').textContent = 'Done';
   }
@@ -1736,7 +1990,7 @@ function finishCorners() {
   }
   // The table's colour, from spots across it that are in the picture
   // (clear of the lines).
-  const img = pctx.getImageData(0, 0, S.procW, S.procH);
+  const img = S.still?.img ?? pctx.getImageData(0, 0, S.procW, S.procH);
   const spots = [];
   for (const u of [0.15, 0.3, 0.4, 0.6, 0.7, 0.85]) {
     for (const v of [0.25, 0.75]) {
@@ -1750,6 +2004,7 @@ function finishCorners() {
   rememberTable();
   calib = { ...(calib || {}), corners: toUnit(q), cornersBy: 'taps', table };
   configureTracker();
+  updateRef();
   saveCalib();
   endCorners();
   toast('Table set from your 4 corners');
@@ -1769,8 +2024,8 @@ function pixelAvg(img, [x, y], r = 3) {
   return n ? out.map((v) => v / n) : out;
 }
 
-// The magnifier: three times closer, from the full-size camera picture,
-// above the finger (below it near the top of the screen).
+// The magnifier: three times closer, from the full-size camera picture (or
+// the paused one), above the finger (below it near the top of the screen).
 const loupe = $('#loupe');
 function showLoupe(at) {
   if (!at || !video.videoWidth) { loupe.hidden = true; return; }
@@ -1784,7 +2039,8 @@ function showLoupe(at) {
   loupe.style.left = `${Math.min(box.width - size - 4, Math.max(4, at.x - size / 2))}px`;
   loupe.style.top = `${above ? at.y - size - 46 : at.y + 46}px`;
   const rect = videoRect();
-  const k = video.videoWidth / rect.w; // video pixels per screen pixel
+  const src = S.still?.canvas ?? video;
+  const k = (S.still ? src.width : video.videoWidth) / rect.w; // picture pixels per screen pixel
   const span = (size / zoom) * k;
   const vx = (at.x - rect.x) * k;
   const vy = (at.y - rect.y) * k;
@@ -1793,7 +2049,7 @@ function showLoupe(at) {
   g.fillStyle = '#000';
   g.fillRect(0, 0, size, size);
   g.imageSmoothingEnabled = false;
-  g.drawImage(video, vx - span / 2, vy - span / 2, span, span, 0, 0, size, size);
+  g.drawImage(src, vx - span / 2, vy - span / 2, span, span, 0, 0, size, size);
   // Cross-hair: white with a dark edge, so it shows on any table colour.
   const c = size / 2;
   for (const [col, w] of [['rgba(0,0,0,.65)', 4], ['#fff', 1.5]]) {
@@ -1818,6 +2074,10 @@ const pointerAt = (e) => {
 
 overlay.addEventListener('pointerdown', (e) => {
   if (!S.calibrating || !S.procW || S.grab || S.press) return;
+  // The picture holds still from the moment of the touch: whatever is
+  // placed is placed on it, however the phone wobbles meanwhile. It stays
+  // paused until the corners are placed (or Done), or the finger lifts.
+  pausePicture();
   const at = pointerAt(e);
   if (S.tool === 'corners') {
     if (S.cornerTaps.length >= 4) return;
@@ -1858,10 +2118,11 @@ overlay.addEventListener('pointerdown', (e) => {
   }
   if (S.tool === 'adjust') return; // only the handles move here
   const [px, py] = toProc(rect, at.x, at.y);
-  if (px < 0 || py < 0 || px >= S.procW || py >= S.procH) return;
-  const frame = pctx.getImageData(0, 0, S.procW, S.procH);
+  if (px < 0 || py < 0 || px >= S.procW || py >= S.procH) return resumePicture();
+  const frame = S.still?.img ?? pctx.getImageData(0, 0, S.procW, S.procH);
   if (S.tool === 'ball') {
     const rgb = pickBallColor(frame, px, py, Math.max(6, Math.round(S.procW / 60)));
+    resumePicture();
     if (!rgb) return toast('Could not see a ball there. Hold it against a plain background and tap it.');
     calib = { ...(calib || {}), ball: rgb, ballKind: 'tap' };
     S.tool = null;
@@ -1872,6 +2133,7 @@ overlay.addEventListener('pointerdown', (e) => {
   }
   const res = detectTable(frame, px, py, { f0: lensF() * S.procW });
   if (!res && (missedBecause === 'near' || missedBecause === 'far')) {
+    resumePicture();
     return toast(missedBecause === 'near'
       ? 'The near edge of the table is out of the picture. Tilt the camera down a little, then tap the table again.'
       : 'Could not see the table\u2019s far edge. Get all of the table top\u2019s width in the picture, or tap its 4 corners.', 5000);
@@ -1891,9 +2153,13 @@ overlay.addEventListener('pointerdown', (e) => {
   }
   S.tool = calib.ball ? null : 'ball';
   configureTracker();
+  updateRef();
   saveCalib();
-  if (adjust) startAdjust(adjust);
-  else renderCalib();
+  if (adjust) startAdjust(adjust); // on the paused picture still
+  else {
+    resumePicture();
+    renderCalib();
+  }
 });
 overlay.addEventListener('pointermove', (e) => {
   if (S.press) {
@@ -1933,6 +2199,9 @@ const endDrag = (e) => {
   if (!g) return;
   S.grab = null;
   showLoupe(null);
+  // Adjusting keeps the picture paused until Done; a drag from the setup
+  // panel lets it go with the finger.
+  if (S.tool !== 'adjust') resumePicture();
   if (!g.moved) return;
   const cut = e.type !== 'pointerup';
   if (cut || !isConvex(['nl', 'nr', 'fr', 'fl'].map((k) => calib.corners[k]))) {
@@ -1944,6 +2213,7 @@ const endDrag = (e) => {
   rememberTable(g.before);
   if (calib.cornersBy !== 'taps') calib.cornersBy = 'dragged';
   configureTracker();
+  updateRef();
   saveCalib();
   renderCalib();
   if (S.tool === 'adjust') renderCornerBar();
@@ -1975,6 +2245,7 @@ async function calibrateDemo() {
   console.info('[demo] table detection', res ? `max corner error ${err.toFixed(1)} px` : 'failed');
   S.demoCalib = { found: !!res, err };
   calib = { corners, ball: d.theme.ball, ballKind: 'demo', table: null };
+  setRef(frame);
   configureTracker();
   updateDemoBadge();
   // Opened the setup panel while the table was being found: scoring starts
@@ -2057,7 +2328,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 
 renderForm();
 window.__ppc = {
-  S, referee, tracker, settings, renderHud, award, replays, player,
+  S, referee, tracker, settings, renderHud, award, replays, player, lock,
   showReplay(clip, meta) { S.replayPending = null; S.replay = { clip, meta }; openReplay(); },
   get calib() { return calib; },
 };
