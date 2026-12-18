@@ -1,0 +1,667 @@
+/* RallyCam: built from table tennis materials.
+   Table blue with white edge lines, white flip-counter cards with black
+   numerals, red and black rubber for the two players, ball orange for the
+   serve and the ball's tracer. */
+
+:root {
+  --arena: #071c38;     /* the dark hall around the table */
+  --table: #0f3d73;     /* table blue */
+  --line: #ffffff;      /* edge lines */
+  --card: #f3f5f7;      /* flip card, top half */
+  --card-low: #dde2e8;  /* flip card, bottom half */
+  --ink: #000000;       /* numerals */
+  --red: #d71e28;       /* red rubber: player A */
+  --black: #000000;     /* black rubber: player B */
+  --ball: #ff7a12;      /* ball orange */
+  --dim: rgba(255, 255, 255, 0.74);
+  --font: "Archivo", "Helvetica Neue", Arial, sans-serif;
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --ease-out: cubic-bezier(0.2, 0.9, 0.25, 1);
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--arena); color: #fff; }
+body {
+  font: 400 16px/1.5 var(--font);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+[hidden] { display: none !important; }
+small { color: var(--dim); font-weight: 400; }
+:focus-visible { outline: 3px solid var(--ball); outline-offset: 3px; }
+
+/* ================================================================ setup === */
+
+#setup {
+  max-width: 600px;
+  margin: 0 auto;
+  padding: calc(30px + var(--safe-t)) calc(18px + var(--safe-r)) calc(34px + var(--safe-b)) calc(18px + var(--safe-l));
+}
+.brand { margin: 0 0 28px; }
+.brand h1 {
+  margin: 0;
+  font-size: clamp(48px, 15vw, 84px);
+  line-height: 0.88;
+  font-weight: 900;
+  font-style: italic;
+  font-stretch: 118%;
+  letter-spacing: -0.03em;
+}
+.brand p { margin: 12px 0 0; font-size: 18px; line-height: 1.4; color: var(--dim); max-width: 30ch; }
+
+.resume {
+  display: block; width: 100%; margin: 0 0 24px; padding: 14px 16px;
+  background: transparent; border: 2px solid var(--ball); border-radius: 3px;
+  text-align: left; font-weight: 700; line-height: 1.3;
+}
+.resume b { display: block; font-size: 13px; font-weight: 600; color: var(--ball); }
+
+/* The players' names sit on a little table, either side of the net. */
+.court { position: relative; margin: 0 12px 32px; background: var(--table); border: 3px solid var(--line); }
+.court::before {
+  /* doubles centre line */
+  content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; margin-left: -1px;
+  background: var(--line); display: none;
+}
+.form-doubles .court::before { display: block; }
+.half { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 22px 18px 24px; }
+.form-doubles .half { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 34px; }
+.net { position: relative; height: 5px; margin: 0 -15px; background: var(--line); }
+.net::before, .net::after { content: ""; position: absolute; top: -6px; width: 9px; height: 17px; background: var(--black); border: 1px solid #fff; }
+.net::before { left: -5px; }
+.net::after { right: -5px; }
+.player { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.player input {
+  flex: 1; min-width: 0; padding: 4px 2px 7px;
+  background: transparent; border: 0; border-bottom: 2px solid rgba(255, 255, 255, 0.4); border-radius: 0;
+  font-size: 26px; line-height: 1.15; font-weight: 800; font-style: italic; font-stretch: 78%;
+  outline: none;
+}
+.form-doubles .player input { font-size: 20px; }
+.player input::placeholder { color: rgba(255, 255, 255, 0.42); }
+.player input:focus { border-bottom-color: var(--ball); }
+
+/* A small paddle: red rubber for A, black rubber for B. */
+.rubber { position: relative; flex: none; width: 22px; height: 24px; margin-bottom: 9px; border-radius: 50%; }
+.rubber::after {
+  content: ""; position: absolute; left: 50%; bottom: -10px; width: 6px; height: 11px; margin-left: -3px;
+  background: #c9a16a; border-radius: 1px;
+}
+.rubber.a { background: var(--red); }
+.rubber.b { background: var(--black); box-shadow: 0 0 0 1.5px #fff; }
+
+.settings { display: grid; gap: 20px; }
+.row { display: grid; gap: 8px; }
+.label { font-size: 15px; font-weight: 600; color: var(--dim); }
+.seg { display: flex; border: 2px solid var(--line); border-radius: 3px; overflow: hidden; }
+.seg button {
+  flex: 1; min-height: 46px; padding: 8px 6px; border: 0; background: transparent;
+  font-size: 15px; font-weight: 700; font-stretch: 90%; line-height: 1.15;
+}
+.seg button + button { border-left: 2px solid rgba(255, 255, 255, 0.3); }
+.seg button small { display: block; font-size: 11px; font-weight: 500; color: inherit; opacity: 0.75; }
+.seg button.on { background: var(--line); color: var(--table); }
+
+.switch { display: flex; align-items: center; gap: 14px; padding: 2px 0; }
+.switch span small { display: block; font-size: 13px; }
+.switch input {
+  appearance: none; -webkit-appearance: none; flex: none; position: relative; margin: 0;
+  width: 50px; height: 28px; border: 2px solid var(--line); border-radius: 14px; background: transparent;
+  transition: background 0.18s, border-color 0.18s;
+}
+.switch input::after {
+  content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%;
+  background: #fff; transition: transform 0.18s;
+}
+.switch input:checked { background: var(--ball); border-color: var(--ball); }
+.switch input:checked::after { transform: translateX(22px); }
+
+.slider { display: grid; gap: 6px; padding: 6px 0; font-size: 15px; color: var(--dim); }
+.slider b { color: #fff; }
+input[type="range"] { width: 100%; accent-color: var(--ball); }
+.more { border-top: 2px solid rgba(255, 255, 255, 0.2); padding-top: 6px; }
+details summary { cursor: pointer; padding: 8px 0; font-weight: 700; }
+
+.actions { display: grid; gap: 12px; margin: 32px 0 30px; }
+.primary {
+  min-height: 56px; border: 0; border-radius: 3px; background: var(--ball); color: #000;
+  font-size: 21px; font-weight: 900; font-style: italic; font-stretch: 92%;
+}
+.secondary {
+  min-height: 52px; border: 2px solid var(--line); border-radius: 3px; background: transparent;
+  font-size: 18px; font-weight: 800;
+}
+.textlink {
+  padding: 8px; text-align: center; cursor: pointer; color: var(--dim); font-weight: 600;
+  text-decoration: underline; text-underline-offset: 3px;
+}
+
+.tips { border-top: 2px solid rgba(255, 255, 255, 0.2); padding-top: 6px; }
+.tips summary { font-size: 19px; font-weight: 800; font-style: italic; font-stretch: 86%; }
+.diagram { display: block; width: 100%; max-width: 380px; margin: 12px auto 6px; }
+.tips ol { margin: 12px 0; padding-left: 22px; max-width: 62ch; }
+.tips li { margin-bottom: 8px; }
+.note, .foot { font-size: 14px; color: var(--dim); }
+.foot { margin-top: 26px; text-align: center; }
+.form-doubles .singles-only, .form-singles .doubles-only { display: none !important; }
+.form-rally .match-only, .form-match .rally-only { display: none !important; }
+.row-note { margin: 0; max-width: 52ch; font-size: 14px; line-height: 1.4; color: var(--dim); }
+
+/* ================================================================ stage === */
+
+#stage {
+  position: fixed; inset: 0; overflow: hidden; background: #000;
+  touch-action: none; user-select: none; -webkit-user-select: none;
+}
+#video, #overlay { position: absolute; inset: 0; width: 100%; height: 100%; }
+#video { object-fit: contain; }
+
+/* ---- the flip counters ---- */
+.pylon {
+  --fs: clamp(76px, 37vh, 250px);
+  --team: var(--red);
+  position: absolute; top: calc(8px + var(--safe-t));
+  display: flex; flex-direction: column; align-items: stretch;
+  cursor: pointer;
+}
+.pylon.left { left: calc(8px + var(--safe-l)); }
+.pylon.right { right: calc(8px + var(--safe-r)); }
+.pylon.team-b { --team: var(--black); }
+.pylon:active .counter { transform: translateY(2px); }
+
+.plate {
+  display: flex; align-items: center; min-width: 0;
+  padding: 0.14em 0.5em 0.18em;
+  background: var(--team); border: 2px solid var(--line); border-bottom: 0;
+  font-size: clamp(16px, 6vh, 34px); line-height: 1.1; font-weight: 800; font-style: italic; font-stretch: 75%;
+}
+.pylon.right .plate { justify-content: flex-end; }
+.plate .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.counter {
+  display: flex; align-items: flex-start; gap: 0.05em;
+  padding: 0 0.055em 0.055em;
+  font-size: var(--fs);
+  background: var(--team); border: 2px solid var(--line); border-top: 0;
+  transition: transform 0.08s;
+}
+.pylon.right .counter { flex-direction: row-reverse; }
+
+.games { display: flex; flex-direction: column; align-items: center; gap: 0.16em; font-size: 0.3em; }
+.games-label { font-size: clamp(10px, 3.2vh, 15px); font-weight: 700; font-stretch: 85%; line-height: 1; }
+
+.flip {
+  position: relative; flex: none;
+  perspective: 4em;
+  color: var(--ink);
+  font-weight: 800; font-stretch: 86%;
+  font-variant-numeric: tabular-nums lining-nums;
+  letter-spacing: -0.03em;
+}
+/* Wider for 3 or more digits (rally mode never stops counting). */
+.flip.big { width: calc(0.16em + 0.5em * var(--digits, 2)); height: 1.02em; }
+.flip.small { width: 0.84em; height: 1.04em; }
+.flip .leaf, .flip .flap { position: absolute; left: 0; right: 0; height: 50%; overflow: hidden; }
+.flip .top { top: 0; background: var(--card); border-radius: 0.06em 0.06em 0 0; transform-origin: 50% 100%; }
+.flip .bottom { bottom: 0; background: var(--card-low); border-radius: 0 0 0.06em 0.06em; transform-origin: 50% 0; }
+.flip span {
+  position: absolute; left: 0; right: 0; height: 200%;
+  display: flex; align-items: center; justify-content: center;
+  line-height: 1; padding-top: 0.04em;
+}
+.flip .top span { top: 0; }
+.flip .bottom span { bottom: 0; }
+.flip .hinge {
+  position: absolute; z-index: 3; left: 0; right: 0; top: 50%; height: 0.022em; min-height: 2px;
+  transform: translateY(-50%); background: rgba(0, 0, 0, 0.55);
+}
+.flip .flap { display: none; z-index: 2; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.flip.flipping .flap { display: block; }
+.flip.flipping .flap.top { animation: flap-top 0.16s ease-in both; }
+.flip.flipping .flap.top::after {
+  content: ""; position: absolute; inset: 0; background: #000; animation: flap-shade 0.16s ease-in both;
+}
+.flip.flipping .flap.bottom { animation: flap-bottom 0.36s 0.16s both; }
+@keyframes flap-top { to { transform: rotateX(-90deg); } }
+@keyframes flap-shade { from { opacity: 0; } to { opacity: 0.45; } }
+/* The card slaps down and settles, like the real counter. */
+@keyframes flap-bottom {
+  0% { transform: rotateX(90deg); animation-timing-function: ease-in; }
+  55% { transform: rotateX(-12deg); animation-timing-function: ease-out; }
+  78% { transform: rotateX(5deg); }
+  100% { transform: rotateX(0); }
+}
+
+/* ---- serve and big-moment tags under each counter ---- */
+.tags { display: flex; gap: 6px; margin-top: 6px; }
+.pylon.right .tags { justify-content: flex-end; }
+.tag {
+  display: none; align-items: center; gap: 0.4em; padding: 0.26em 0.55em 0.3em;
+  background: var(--table); border: 2px solid var(--line);
+  font-size: clamp(13px, 4.6vh, 22px); line-height: 1; font-weight: 800; font-style: italic; font-stretch: 80%;
+  white-space: nowrap;
+}
+.tag.show { display: inline-flex; }
+.tag .ball { flex: none; width: 0.78em; height: 0.78em; border-radius: 50%; background: var(--ball); }
+.tag.moment { background: var(--ball); border-color: var(--ball); color: #000; }
+.tag.moment.match { background: var(--red); border-color: var(--line); color: #fff; }
+.tag.moment.show { animation: tag-drop 0.42s cubic-bezier(0.2, 1.5, 0.4, 1) both; }
+@keyframes tag-drop { from { transform: translateY(-70%); opacity: 0; } to { transform: none; opacity: 1; } }
+
+/* ---- the strip hanging from the top edge ---- */
+.strip {
+  position: absolute; top: 0; left: 50%; transform: translateX(-50%);
+  max-width: 34vw; padding: calc(4px + var(--safe-t)) 14px 7px;
+  background: var(--table); border: 2px solid var(--line); border-top: 0;
+  text-align: center;
+}
+.strip .game { font-size: clamp(14px, 4.6vh, 20px); line-height: 1.2; font-style: italic; font-stretch: 82%; white-space: nowrap; }
+.strip .game b { font-weight: 800; }
+.strip .game span { font-weight: 500; color: var(--dim); }
+.strip em { margin-left: 0.15em; padding: 0 0.35em; background: var(--ball); color: #000; font-weight: 800; }
+.state {
+  display: flex; align-items: center; justify-content: center; gap: 0.45em; margin-top: 2px;
+  font-size: clamp(12px, 3.9vh, 17px); font-weight: 600; white-space: nowrap;
+}
+.state span { overflow: hidden; text-overflow: ellipsis; }
+.state i { flex: none; width: 0.62em; height: 0.62em; border-radius: 50%; background: rgba(255, 255, 255, 0.45); }
+.state.ready i { background: var(--ball); }
+.state.live i { background: var(--red); box-shadow: 0 0 0 2px #fff; }
+.badge { margin-top: 4px; font-size: 11px; line-height: 1.3; color: var(--dim); white-space: normal; }
+
+/* ---- controls along the bottom ---- */
+.rail {
+  position: absolute; left: calc(8px + var(--safe-l)); right: calc(8px + var(--safe-r)); bottom: calc(8px + var(--safe-b));
+  display: flex; align-items: flex-end; justify-content: space-between; gap: 8px;
+  pointer-events: none;
+}
+.rail > * { pointer-events: auto; }
+.rail-mid { display: flex; gap: 6px; }
+.tab {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-width: 64px; min-height: 44px; padding: 0 16px;
+  background: var(--table); color: #fff; border: 2px solid var(--line); border-radius: 2px;
+  font-size: 16px; font-weight: 800; font-style: italic; font-stretch: 85%;
+}
+.tab:active { transform: translateY(1px); }
+.tab.icon { width: 44px; min-width: 44px; padding: 0; }
+.tab svg { width: 22px; height: 22px; fill: none; stroke: #fff; stroke-width: 2.2; stroke-linecap: square; }
+#btnAuto i { width: 10px; height: 10px; border-radius: 50%; background: rgba(255, 255, 255, 0.4); }
+#btnAuto.on i { background: var(--ball); }
+
+/* ---- point caption (lower third) ---- */
+.caption {
+  --team: var(--red);
+  position: absolute; left: calc(8px + var(--safe-l)); bottom: calc(62px + var(--safe-b));
+  display: flex; max-width: min(62vw, 540px);
+  background: var(--table); border: 2px solid var(--line);
+}
+.caption.team-b { --team: var(--black); }
+.caption::before { content: ""; flex: none; width: 12px; background: var(--team); border-right: 2px solid var(--line); }
+.caption.from-right { left: auto; right: calc(8px + var(--safe-r)); flex-direction: row-reverse; text-align: right; }
+.caption.from-right::before { border-right: 0; border-left: 2px solid var(--line); }
+.caption .text { padding: 6px 14px 9px; min-width: 0; text-wrap: balance; }
+.caption b { display: block; margin-bottom: 2px; font-size: clamp(20px, 6.6vh, 34px); line-height: 1.08; font-weight: 850; font-style: italic; font-stretch: 78%; }
+/* the reason, with the rally's length tagged on the end of the line */
+.caption span { font-size: clamp(13px, 4vh, 17px); line-height: 1.3; color: var(--dim); }
+.caption.in { animation: wipe-in 0.34s var(--ease-out) both; }
+.caption.from-right.in { animation-name: wipe-in-r; }
+.caption.out { animation: wipe-out 0.24s ease-in both; }
+.caption.from-right.out { animation-name: wipe-out-r; }
+@keyframes wipe-in { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+@keyframes wipe-in-r { from { clip-path: inset(0 0 0 100%); } to { clip-path: inset(0); } }
+@keyframes wipe-out { from { clip-path: inset(0); } to { clip-path: inset(0 100% 0 0); } }
+@keyframes wipe-out-r { from { clip-path: inset(0); } to { clip-path: inset(0 0 0 100%); } }
+
+/* rally length, and the rally's shot map on the side toward the middle */
+.caption .rally-len {
+  display: inline-block; vertical-align: 0.06em; padding: 0.1em 0.5em 0.16em;
+  background: var(--ball); color: #000;
+  font-size: clamp(12px, 3.8vh, 16px); line-height: 1.1; font-weight: 800; font-style: italic; font-stretch: 82%;
+}
+/* the spin estimate for the rally's last shot, tagged as an estimate */
+.caption .spin-chip {
+  display: block; margin-top: 6px;
+  font-size: clamp(12px, 3.6vh, 15px); line-height: 1.3; font-weight: 700; font-style: normal;
+}
+.caption .spin-chip i {
+  display: inline-block; margin-right: 0.45em; padding: 0.06em 0.45em 0.1em;
+  background: var(--line); color: #000; font-weight: 800; font-style: italic; font-stretch: 82%;
+}
+.caption .spin-chip span { display: inline; margin: 0; font-size: inherit; color: #fff; }
+.caption .mini-map { position: relative; flex: none; width: clamp(124px, 21vw, 190px); min-height: 72px; background: var(--arena); border-left: 2px solid var(--line); }
+.caption.from-right .mini-map { border-left: 0; border-right: 2px solid var(--line); }
+.mini-map canvas, .slate-map, .replay-map canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+.toast {
+  position: absolute; left: 50%; bottom: calc(62px + var(--safe-b)); transform: translateX(-50%);
+  max-width: 70vw; padding: 8px 14px;
+  background: var(--table); border: 2px solid var(--line);
+  font-size: 15px; font-weight: 700; text-align: center;
+}
+.rotate { display: none; }
+
+/* ---- full-width slates: game, match, change ends ---- */
+.slate { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0, 8, 20, 0.55); }
+.slate-band {
+  width: 100%; padding: 16px calc(20px + var(--safe-r)) 18px calc(20px + var(--safe-l));
+  background: var(--table); border-top: 3px solid var(--line); border-bottom: 3px solid var(--line);
+  text-align: center;
+  animation: net-open 0.5s var(--ease-out) both;
+}
+/* opens outward from the net */
+@keyframes net-open { from { clip-path: inset(0 50% 0 50%); } to { clip-path: inset(0); } }
+.slate h2 { margin: 0; font-size: clamp(26px, 9vh, 54px); line-height: 1; font-weight: 900; font-style: italic; font-stretch: 80%; }
+.slate-table { position: relative; display: grid; grid-template-columns: 1fr 1fr; max-width: 540px; margin: 12px auto 8px; }
+.slate-table::before { content: ""; position: absolute; left: 50%; top: -4px; bottom: -4px; width: 3px; margin-left: -1.5px; background: var(--line); }
+.slate-table .half { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 0 14px; min-width: 0; }
+.slate-table .nm {
+  display: flex; align-items: center; gap: 0.4em; max-width: 100%;
+  font-size: clamp(14px, 4.4vh, 20px); font-weight: 700; font-style: italic; font-stretch: 80%;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.slate-table .nm::before { content: ""; flex: none; width: 0.6em; height: 0.8em; background: var(--red); }
+.slate-table .team-b .nm::before { background: var(--black); box-shadow: 0 0 0 1.5px #fff; }
+.slate-table .gw { font-size: clamp(44px, 17vh, 110px); line-height: 0.95; font-weight: 850; font-stretch: 86%; font-variant-numeric: tabular-nums; }
+.slate p { max-width: 60ch; margin: 4px auto 14px; font-size: clamp(14px, 4.2vh, 18px); color: var(--dim); }
+/* the game's shot map sits between the two game counts, in place of the net */
+.slate-table.with-map { grid-template-columns: 1fr auto 1fr; align-items: center; max-width: 820px; }
+.slate-table.with-map::before { display: none; }
+.slate-map-box { position: relative; width: clamp(170px, 30vw, 330px); aspect-ratio: 16 / 10; max-height: 30vh; }
+.slate p.slate-stats { max-width: none; margin-top: -8px; color: #fff; font-weight: 600; }
+.banner-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.banner-actions button { min-height: 48px; padding: 0 22px; font-size: 18px; }
+.banner-actions button:not(.primary) { background: transparent; border: 2px solid var(--line); border-radius: 3px; font-weight: 800; }
+
+/* ---- calibration panel ---- */
+.sheet {
+  position: absolute; top: calc(8px + var(--safe-t)); right: calc(8px + var(--safe-r)); bottom: calc(8px + var(--safe-b));
+  width: min(330px, 42vw); overflow-y: auto; padding: 14px 16px 16px;
+  background: var(--table); border: 2px solid var(--line);
+  font-size: 15px;
+}
+.sheet h2 { margin: 0 0 4px; font-size: 22px; font-weight: 850; font-style: italic; font-stretch: 82%; }
+.steps { list-style: none; counter-reset: step; margin: 0 0 8px; padding: 0; }
+.steps li {
+  counter-increment: step; position: relative;
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 10px 0 12px 38px; border-bottom: 2px solid rgba(255, 255, 255, 0.2);
+}
+.steps li::before {
+  content: counter(step); position: absolute; left: 0; top: 9px;
+  display: grid; place-items: center; width: 26px; height: 26px;
+  border: 2px solid var(--line); font-size: 14px; font-weight: 850; font-style: italic;
+}
+.steps li.active::before { background: var(--ball); border-color: var(--ball); color: #000; }
+.steps li.done::before { background: var(--line); color: var(--table); }
+.steps b { font-size: 17px; font-weight: 800; font-style: italic; font-stretch: 85%; }
+.hint { font-size: 14px; line-height: 1.4; color: var(--dim); }
+.hint.warn { color: var(--ball); font-weight: 600; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips button {
+  display: flex; align-items: center; gap: 7px; padding: 7px 11px;
+  background: transparent; border: 2px solid rgba(255, 255, 255, 0.55); border-radius: 2px;
+  font-size: 14px; font-weight: 700;
+}
+.chips button.on { background: var(--line); border-color: var(--line); color: var(--table); }
+.chips i { width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgba(0, 0, 0, 0.35); }
+#ballSwatch { border: 2px dashed currentColor; }
+.sheet .switch { gap: 12px; font-size: 14px; }
+.sheet .primary { width: 100%; min-height: 50px; margin-top: 10px; }
+#stage.calibrating .pylon,
+#stage.calibrating .rail-mid,
+#stage.calibrating .caption { display: none; }
+#stage.calibrating .strip { left: calc(8px + var(--safe-l)); transform: none; }
+.corners-ico { border-radius: 0 !important; border: 2px solid currentColor !important; width: 13px !important; height: 11px !important; }
+
+/* placing the corners: the panel steps aside for a bar along the top */
+#stage.placing .strip { display: none; }
+.corner-bar {
+  position: absolute; top: calc(8px + var(--safe-t)); left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 14px; width: max-content; max-width: calc(100vw - 16px);
+  padding: 8px 8px 8px 14px; background: var(--table); border: 2px solid var(--line);
+}
+.corner-step { display: flex; flex-direction: column; min-width: 0; }
+.corner-step b { font-size: 20px; line-height: 1.1; font-weight: 850; font-style: italic; font-stretch: 80%; }
+.corner-step span { max-width: 36ch; font-size: 14px; line-height: 1.3; color: var(--dim); }
+.corner-actions { display: flex; gap: 6px; }
+.loupe {
+  position: absolute; z-index: 5; width: 132px; height: 132px; border-radius: 50%;
+  border: 3px solid var(--line); box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}
+
+/* ---- one entrance, when the scoreboard first comes on ---- */
+#stage.enter .pylon { animation: drop-in 0.55s var(--ease-out) both; }
+#stage.enter .pylon.right { animation-delay: 0.07s; }
+#stage.enter .strip { animation: drop-in-strip 0.5s 0.14s var(--ease-out) both; }
+@keyframes drop-in { from { transform: translateY(-115%); } to { transform: none; } }
+@keyframes drop-in-strip { from { transform: translate(-50%, -110%); } to { transform: translate(-50%, 0); } }
+
+/* ---- players changed ends ---- */
+.pylon.left.swap { animation: from-right 0.5s var(--ease-out) both; }
+.pylon.right.swap { animation: from-left 0.5s var(--ease-out) both; }
+@keyframes from-right { from { transform: translateX(40vw); } to { transform: none; } }
+@keyframes from-left { from { transform: translateX(-40vw); } to { transform: none; } }
+
+/* ---- replay tab: a dot shows when a new replay is ready ---- */
+#btnReplay { position: relative; }
+#btnReplay i {
+  display: none; position: absolute; top: -7px; right: -7px; width: 14px; height: 14px;
+  border-radius: 50%; background: var(--ball); box-shadow: 0 0 0 2px #fff;
+}
+#btnReplay.fresh i { display: block; }
+.tab:disabled { opacity: 0.4; cursor: default; }
+.tab:disabled:active { transform: none; }
+
+/* ================================================================ replay === */
+
+.replay {
+  position: absolute; inset: 0; z-index: 10;
+  display: grid; grid-template-rows: minmax(0, 1fr) auto;
+}
+.replay-view { position: relative; min-height: 0; overflow: hidden; background: #000; }
+.replay-view canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+/* the corner bug up top; which point this is in a lower third, over the floor */
+.replay-bug { position: absolute; top: calc(8px + var(--safe-t)); left: calc(8px + var(--safe-l)); display: flex; }
+.replay-word {
+  display: inline-flex; align-items: center; gap: 0.36em;
+  padding: 0.16em 0.55em 0.22em 0.45em;
+  background: var(--table); border: 2px solid var(--line);
+  font-size: clamp(20px, 6.4vh, 32px); line-height: 1; font-weight: 900; font-style: italic; font-stretch: 80%;
+}
+.replay-word .ball { flex: none; width: 0.66em; height: 0.66em; border-radius: 50%; background: var(--ball); }
+.replay-speed {
+  display: inline-flex; align-items: center; padding: 0 0.6em;
+  background: var(--ball); color: #000; border: 2px solid var(--line); border-left: 0;
+  font-size: clamp(14px, 4.4vh, 20px); font-weight: 800; font-style: italic; font-stretch: 82%; white-space: nowrap;
+}
+.replay-point {
+  --team: var(--red);
+  position: absolute; left: calc(8px + var(--safe-l)); bottom: 8px;
+  display: flex; max-width: min(56%, 440px);
+  background: var(--table); border: 2px solid var(--line);
+}
+.replay-point.team-b { --team: var(--black); }
+.replay-point::before { content: ""; flex: none; width: 10px; background: var(--team); border-right: 2px solid var(--line); }
+.replay-point .text { min-width: 0; padding: 4px 12px 6px; }
+.replay-point b { display: block; font-size: clamp(15px, 4.8vh, 22px); line-height: 1.1; font-weight: 850; font-style: italic; font-stretch: 80%; }
+.replay-point span { display: block; font-size: clamp(12px, 3.6vh, 15px); line-height: 1.3; color: var(--dim); }
+.replay-close { position: absolute; top: calc(8px + var(--safe-t)); right: calc(8px + var(--safe-r)); }
+
+/* the shot map in the corner, filling in as the replay plays, with the spin
+   estimate for the last landing stacked on top */
+.replay-side {
+  position: absolute; right: calc(8px + var(--safe-r)); bottom: 8px;
+  display: flex; flex-direction: column; width: clamp(150px, 27vw, 250px);
+}
+.replay-map {
+  position: relative; aspect-ratio: 16 / 11;
+  background: rgba(7, 28, 56, 0.88); border: 2px solid var(--line);
+}
+.replay-spin {
+  position: relative; display: flex; align-items: center; gap: 8px;
+  margin-bottom: -2px; padding: 24px 10px 8px 6px;
+  background: var(--table); border: 2px solid var(--line);
+}
+.replay-spin-tag {
+  position: absolute; left: -2px; top: -2px;
+  padding: 0.08em 0.5em 0.14em; background: var(--line); color: #000;
+  font-size: 13px; line-height: 1.2; font-weight: 800; font-style: italic; font-stretch: 82%; white-space: nowrap;
+}
+.replay-spin-text { min-width: 0; }
+.replay-spin-text b { display: block; font-size: clamp(17px, 5.4vh, 24px); line-height: 1.05; font-weight: 850; font-style: italic; font-stretch: 78%; }
+.replay-spin-text span { display: block; margin-top: 2px; font-size: clamp(12px, 3.6vh, 15px); line-height: 1.25; color: var(--dim); }
+.replay-spin-text span:empty { display: none; }
+.replay-spin-text span::first-letter { text-transform: uppercase; }
+.replay-spin.unsure .replay-spin-text b { font-size: clamp(14px, 4.2vh, 17px); font-weight: 750; }
+
+/* the ball turning the way the estimate says, as the camera sees it */
+.spin-ball { flex: none; width: 40px; height: 40px; overflow: visible; }
+.spin-ball.ccw { transform: scaleX(-1); }
+.spin-ball circle { fill: var(--ball); stroke: #fff; stroke-width: 1.5; }
+.spin-ball .spin-rot path { stroke: #fff; stroke-width: 3; stroke-linecap: round; }
+.spin-arrow { fill: none; stroke: #fff; stroke-width: 2.4; stroke-linecap: square; }
+.spin-ball.flat .spin-arrow { display: none; }
+.spin-rot { animation: ball-turn var(--turn, 0.9s) linear infinite; }
+.spin-ball.flat .spin-rot,
+.replay-spin.unsure .spin-ball { animation: none; }
+.replay-spin.unsure .spin-ball { display: none; }
+.replay-spin.unsure { padding-left: 10px; }
+@keyframes ball-turn { to { transform: rotate(360deg); } }
+.replay-map-label {
+  position: absolute; z-index: 1; left: -2px; top: -2px;
+  padding: 0.08em 0.5em 0.14em; background: var(--ball); color: #000;
+  font-size: 13px; line-height: 1.2; font-weight: 800; font-style: italic; font-stretch: 82%; white-space: nowrap;
+}
+
+/* the control bar, with the table's white edge line along its top */
+.replay-bar {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px calc(10px + var(--safe-r)) calc(8px + var(--safe-b)) calc(10px + var(--safe-l));
+  background: var(--table); border-top: 3px solid var(--line);
+}
+.replay-buttons { display: flex; gap: 6px; }
+.tab svg .solid { fill: #fff; stroke: none; }
+.replay-play .i-pause { display: none; stroke-width: 3.2; }
+.replay-play.playing .i-play { display: none; }
+.replay-play.playing .i-pause { display: block; }
+
+/* scrubber: a white line with the bounces marked on it; the handle is the ball */
+.scrub { position: relative; flex: 1; min-width: 120px; height: 44px; cursor: pointer; touch-action: none; }
+.scrub-track { position: absolute; left: 0; right: 0; top: 50%; height: 4px; margin-top: -2px; background: rgba(255, 255, 255, 0.35); }
+.scrub-done { width: 0; height: 100%; background: var(--line); }
+.scrub-ticks i { position: absolute; top: 50%; width: 4px; height: 18px; margin: -9px 0 0 -2px; }
+.scrub-ticks .b.in { background: var(--ball); }
+.scrub-ticks .b.out { background: var(--red); box-shadow: 0 0 0 1px #fff; }
+.scrub-ticks .h,
+.scrub-ticks .b.pre { width: 2px; height: 10px; margin: -5px 0 0 -1px; background: rgba(255, 255, 255, 0.75); }
+.scrub-ticks .p { width: 2px; height: 30px; margin: -15px 0 0 -1px; background: var(--line); }
+.scrub-thumb {
+  position: absolute; top: 50%; left: 0; width: 24px; height: 24px; margin: -12px 0 0 -12px;
+  border-radius: 50%; background: var(--ball); box-shadow: 0 0 0 2.5px #fff; pointer-events: none;
+}
+.replay-speeds { flex: none; }
+.replay-speeds button { min-width: 46px; min-height: 40px; padding: 4px 8px; font-size: 17px; }
+.replay-time { flex: none; min-width: 6.4em; text-align: right; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.replay-time b { font-size: 19px; font-weight: 800; }
+.replay-time span { font-size: 15px; color: var(--dim); }
+.replay-time small { display: block; font-size: 12px; color: var(--dim); }
+
+/* Opening sting: a white line sweeps across with the ball riding it, and the
+   replay comes in behind it. */
+.replay-sting { display: none; position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.replay.opening .replay-sting { display: block; }
+.replay.opening .replay-view,
+.replay.opening .replay-bar { animation: replay-wipe 0.46s var(--ease-out) both; }
+@keyframes replay-wipe { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+.replay-sting i { position: absolute; left: 0; animation: sting-across 0.46s var(--ease-out) both; }
+.replay-sting .edge { top: 0; bottom: 0; width: 4px; margin-left: -2px; background: var(--line); }
+.replay-sting .ball {
+  top: 50%; width: 30px; height: 30px; margin: -15px 0 0 -15px;
+  border-radius: 50%; background: var(--ball); box-shadow: 0 0 0 3px #fff;
+}
+@keyframes sting-across { from { transform: translateX(0); } to { transform: translateX(100vw); } }
+
+/* ---- a phone held sideways: the spin goes beside the map, along the bottom
+   over the floor, so the stack doesn't cover the ball's flight ---- */
+@media (orientation: landscape) and (max-height: 500px) {
+  .replay-side { flex-direction: row; align-items: flex-end; gap: 8px; width: auto; }
+  .replay-map { flex: none; width: clamp(150px, 27vw, 250px); }
+  .replay-spin { margin: 0; max-width: 220px; }
+  .replay-point { max-width: calc(100% - 16px - clamp(150px, 27vw, 250px) - 236px); }
+}
+
+/* ---- portrait: smaller counters, strip at the bottom ---- */
+@media (orientation: portrait) {
+  .pylon { --fs: clamp(60px, 27vw, 170px); }
+  .plate { font-size: clamp(14px, 4.6vw, 24px); }
+  .tag { font-size: clamp(12px, 3.6vw, 18px); }
+  .games-label { font-size: 11px; }
+  .strip { top: auto; bottom: calc(60px + var(--safe-b)); max-width: 86vw; padding-top: 5px; border-top: 2px solid var(--line); }
+  /* the game's map gets its own row under the game counts */
+  .slate-table.with-map { grid-template-columns: 1fr 1fr; grid-template-areas: "l r" "map map"; row-gap: 12px; }
+  .slate-table.with-map .l { grid-area: l; }
+  .slate-table.with-map .r { grid-area: r; }
+  .slate-table.with-map .slate-map-box { grid-area: map; justify-self: center; width: min(76vw, 300px); max-height: none; }
+  #banner.with-map h2 { font-size: clamp(26px, 8.6vw, 44px); }
+  #banner.with-map .slate-table .gw { font-size: clamp(44px, 18vw, 90px); }
+  .caption { bottom: calc(150px + var(--safe-b)); max-width: calc(100vw - 16px); }
+  .caption b { font-size: clamp(18px, 6.4vw, 26px); }
+  .caption span { font-size: clamp(13px, 3.8vw, 15px); }
+  .caption .mini-map { width: clamp(112px, 34vw, 150px); }
+  #caption:not([hidden]) ~ .rotate { visibility: hidden; }
+  .rotate {
+    display: block; position: absolute; left: 50%; bottom: calc(200px + var(--safe-b)); transform: translateX(-50%);
+    padding: 6px 12px; background: rgba(0, 8, 20, 0.7); font-size: 13px; white-space: nowrap;
+  }
+  .sheet { top: auto; left: calc(8px + var(--safe-l)); width: auto; max-height: 55vh; }
+  #stage.enter .strip { animation: none; }
+  /* Four tabs plus two icons have to fit across a phone held upright. */
+  .rail { gap: 6px; }
+  .rail-mid { gap: 4px; }
+  .tab { min-width: 0; padding: 0 8px; font-size: 15px; }
+  .replay-bar {
+    display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; column-gap: 10px; row-gap: 6px;
+    grid-template-areas: "scrub scrub scrub time" "buttons . speeds speeds";
+  }
+  .scrub { grid-area: scrub; min-width: 0; }
+  .replay-time { grid-area: time; }
+  .replay-buttons { grid-area: buttons; }
+  .replay-speeds { grid-area: speeds; }
+  .replay-word { font-size: 22px; }
+  .replay-speed { font-size: 15px; }
+  .replay-point { max-width: calc(100% - 16px); }
+  /* upright, the map sits in the black above the picture, the spin beside it */
+  .replay-side {
+    bottom: auto; top: calc(62px + var(--safe-t)); left: calc(8px + var(--safe-l)); width: auto;
+    flex-direction: row; align-items: flex-start; justify-content: flex-end; gap: 8px;
+  }
+  .replay-map { flex: none; width: min(56vw, 230px); }
+  .replay-spin { flex: 0 1 auto; min-width: 0; margin: 0; padding: 0 10px 8px; flex-direction: column; align-items: flex-start; gap: 4px; }
+  /* too narrow for the tag on one line: it takes its own rows at the top */
+  .replay-spin-tag { position: static; margin: -2px 0 2px -12px; white-space: normal; }
+  .replay-spin.unsure { padding-left: 10px; }
+  .replay-spin-text b { font-size: clamp(16px, 5vw, 21px); }
+  .replay-spin-text span { font-size: 13px; }
+  .spin-ball { width: 32px; height: 32px; }
+  .corner-bar { flex-direction: column; align-items: stretch; gap: 8px; }
+  .corner-actions { justify-content: flex-end; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    transition-duration: 1ms !important;
+  }
+  /* the arrow alone says which way the ball turns */
+  .spin-rot { animation: none !important; }
+}

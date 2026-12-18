@@ -1,0 +1,16 @@
+{
+  "name": "RallyCam – table tennis scorer",
+  "short_name": "RallyCam",
+  "description": "Keeps table tennis score with your phone's camera.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#071c38",
+  "theme_color": "#0a2a52",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}
