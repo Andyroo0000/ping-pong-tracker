@@ -223,7 +223,7 @@ export const EDGE = {
 
 const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
-function cameraAxes(p) {
+export function cameraAxes(p) {
   const [, , , yaw, pitch, roll] = p;
   const cp = Math.cos(pitch), sp = Math.sin(pitch), cy = Math.cos(yaw), sy = Math.sin(yaw);
   const fw = [sy * cp, cy * cp, -sp];

@@ -387,6 +387,18 @@ export function colorContrast(a, b) {
 const MIX_MIN = 0.2;
 const NEIGHBOURS = [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, -1], [-1, 1], [1, 1]];
 
+// Whether the last n points of a path lie on a steady course: each within
+// tol of where the points either side of it put it.
+function steadyPath(P, n, tol) {
+  if (!P || P.length < n) return false;
+  for (let i = P.length - n + 1; i < P.length - 1; i++) {
+    const p = P[i - 1], q = P[i], r = P[i + 1];
+    const f = (q.t - p.t) / (r.t - p.t || 1e-3);
+    if (Math.hypot(q.x - (p.x + (r.x - p.x) * f), q.y - (p.y + (r.y - p.y) * f)) > tol) return false;
+  }
+  return true;
+}
+
 export class BallTracker {
   constructor() {
     this.ready = false;
@@ -418,6 +430,12 @@ export class BallTracker {
     const y1 = Math.min(procH, Math.ceil(Math.max(...ys) + 0.08 * len));
     this.roi = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
     this.net = [applyH(H.toImage, TABLE.L / 2, 0), applyH(H.toImage, TABLE.L / 2, TABLE.W)];
+    // The table's white lines, in cm: [x, y] of the line's middle (only the
+    // one across it counts), its width, and whether it runs along x.
+    this.lines = [
+      [0, 1, 2, true], [0, TABLE.W - 1, 2, true], [0, TABLE.W / 2, 0.3, true],
+      [1, 0, 2, false], [TABLE.L - 1, 0, 2, false],
+    ];
     this.netLen = dist(this.net[0], this.net[1]) || 1;
     this.leftSign = Math.sign(this.netSide(corners.nl[0], corners.nl[1])) || -1;
     // The table's long axis in the picture, for spotting bat hits.
@@ -426,6 +444,7 @@ export class BallTracker {
     const al = Math.hypot(ax, ay) || 1;
     this.axis = [ax / al, ay / al];
     this.stroke = null;
+    this.parked = null;
     this.setColor(ballRGB, tolerance, sensitivity);
     const n = this.roi.w * this.roi.h;
     this.bg = new Float32Array(n * 3);
@@ -442,6 +461,7 @@ export class BallTracker {
     this.track = [];
     this.lastBounceT = -1;
     this.lastSide = 0;
+    this.nowSide = 0;
     this.ball = null;
     this.ready = true;
     return true;
@@ -617,6 +637,7 @@ export class BallTracker {
         // followed all along, so a crossing, hit or bounce in it counts.
         this.track = [];
         this.stroke = null;
+        this.parked = null;
         this.lastSide = 0;
         for (const p of ball.path) this.push(p.t, p.x, p.y, events);
       }
@@ -775,12 +796,13 @@ export class BallTracker {
       let sp = 0;
       stack[sp++] = p;
       labels[p] = label;
-      let area = 0, sx = 0, sy = 0, sq = 0, x0 = w, x1 = 0, y0 = h, y1 = 0;
+      let area = 0, sx = 0, sy = 0, sq = 0, sxx = 0, syy = 0, sxy = 0, x0 = w, x1 = 0, y0 = h, y1 = 0;
       while (sp) {
         const q = stack[--sp];
         const x = q % w;
         const y = (q - x) / w;
         area++; sx += x; sy += y; sq += this.qual[q];
+        sxx += x * x; syy += y * y; sxy += x * y;
         if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
         for (let dy = -1; dy <= 1; dy++) {
           const ny = y + dy;
@@ -801,9 +823,43 @@ export class BallTracker {
       // shakes or the light flickers, bits of it light up. Nothing that thin
       // lying along it is the ball.
       if (this.alongNet(x0 + ox, y0 + oy, x1 + 1 + ox, y1 + 1 + oy)) continue;
-      blobs.push({ x: sx / area + ox, y: sy / area + oy, area, q: sq / area, bw: x1 - x0 + 1, bh: y1 - y0 + 1 });
+      const mx = sx / area, my = sy / area;
+      const spread = [sxx / area - mx * mx, sxy / area - mx * my, syy / area - my * my];
+      if (this.onLine(mx + ox, my + oy, spread)) continue;
+      blobs.push({ x: mx + ox, y: my + oy, area, q: sq / area, bw: x1 - x0 + 1, bh: y1 - y0 + 1 });
     }
     return blobs;
+  }
+
+  // Whether a speck at (x, y), its pixels spread as given (variance across
+  // x, covariance, variance across y), lies along one of the table's white
+  // lines and is no thicker than the line. A picture steadied from a phone
+  // in the hand is a fraction of a pixel off now and then, and bits of the
+  // lines light up; the ball is round and twice as wide as the edge lines.
+  onLine(x, y, [vxx, vxy, vyy]) {
+    const { toTable, toImage } = this.H;
+    const [tx, ty] = applyH(toTable, x, y);
+    if (!(tx > -4 && tx < TABLE.L + 4 && ty > -4 && ty < TABLE.W + 4)) return false;
+    const [px, py] = applyH(toImage, tx, ty);
+    // Pixels per cm here, along the table's length and across it.
+    const sx = dist([px, py], applyH(toImage, tx + 1, ty));
+    const sy = dist([px, py], applyH(toImage, tx, ty + 1));
+    const ball = 4 * Math.max(sx, sy); // its width in the picture here
+    for (const [cx, cy, width, alongX] of this.lines) {
+      // How far from the line's middle, in cm, and the line across the picture.
+      const off = alongX ? Math.abs(ty - cy) : Math.abs(tx - cx);
+      if (alongX ? tx < -2 || tx > TABLE.L + 2 : ty < -2 || ty > TABLE.W + 2) continue;
+      const s = alongX ? sy : sx;
+      if (off * s > (width * s) / 2 + 1.5) continue;
+      const [nx, ny] = (() => {
+        const [ax, ay] = alongX ? applyH(toImage, tx + 1, ty) : applyH(toImage, tx, ty + 1);
+        const l = Math.hypot(ax - px, ay - py) || 1;
+        return [-(ay - py) / l, (ax - px) / l];
+      })();
+      const thick = Math.sqrt(Math.max(0, nx * nx * vxx + 2 * nx * ny * vxy + ny * ny * vyy) * 12);
+      if (thick <= Math.min(width * s + 2, 0.75 * ball)) return true;
+    }
+    return false;
   }
 
   // Whether a box in the picture lies within a ball's width of the net line.
@@ -936,14 +992,22 @@ export class BallTracker {
   // Whether the last n points of the second track lie on a steady path:
   // each where the ones either side of it put it.
   altSteady(n) {
-    const A = this.alt;
-    if (!A || A.length < n) return false;
-    for (let i = A.length - n + 1; i < A.length - 1; i++) {
-      const p = A[i - 1], q = A[i], r = A[i + 1];
-      const f = (q.t - p.t) / (r.t - p.t || 1e-3);
-      if (Math.hypot(q.x - (p.x + (r.x - p.x) * f), q.y - (p.y + (r.y - p.y) * f)) > 0.8 * this.D) return false;
-    }
-    return true;
+    return steadyPath(this.alt, n, 0.8 * this.D);
+  }
+
+  // Whether the followed track is flying: its last n points on a steady
+  // course, going along the table at 0.8 m/s or more (dir: +1 toward the
+  // right end, -1 toward the left, 0 either way). A ball in play does; the
+  // specks a hand-held picture leaves along the table's lines come and go,
+  // so a track hopping between them jumps about, and something standing
+  // still isn't flying.
+  trackFlying(n, dir = 0) {
+    const tr = this.track;
+    if (!steadyPath(tr, n, this.D)) return false;
+    const a = tr[tr.length - n], z = tr[tr.length - 1];
+    const along = (z.x - a.x) * this.axis[0] + (z.y - a.y) * this.axis[1];
+    const v = (along / (z.t - a.t || 1e-3)) * (TABLE.L / 100 / this.lenPx);
+    return dir ? v * dir >= 0.8 : Math.abs(v) >= 0.8;
   }
 
   // The second track's speed in m/s, if it has been moving steadily for a
@@ -965,6 +1029,7 @@ export class BallTracker {
     if (this.altReplay) return { ...b, path };
     this.track = path;
     this.stroke = null;
+    this.parked = null;
     this.lastSide = 0;
     return b;
   }
@@ -988,17 +1053,24 @@ export class BallTracker {
 
   push(t, x, y, events) {
     const tr = this.track;
-    tr.push({ t, x, y });
-    while (tr.length > 40 || (tr.length && t - tr[0].t > 1.2)) tr.shift();
     const fromNet = this.netSide(x, y);
-    const side = Math.sign(fromNet) === this.leftSign ? -1 : 1;
-    // Over the net once clear of it: a ball (or anything) skimming along the
-    // net isn't crossing back and forth.
-    if (Math.abs(fromNet) / this.netLen > 0.5 * this.D) {
-      if (this.lastSide && side !== this.lastSide && tr.length >= 2) {
-        events.push({ type: 'cross', t, to: side < 0 ? 'L' : 'R' });
+    // Which side of the net, once clear of it (0 while on it): a ball (or
+    // anything) skimming along the net isn't crossing back and forth.
+    const side = Math.abs(fromNet) / this.netLen > 0.5 * this.D ? (Math.sign(fromNet) === this.leftSign ? -1 : 1) : 0;
+    tr.push({ t, x, y, side });
+    while (tr.length > 40 || (tr.length && t - tr[0].t > 1.2)) tr.shift();
+    if (side) {
+      if (side !== this.nowSide) { this.nowSide = side; this.sideT = t; }
+      if (side !== this.lastSide) {
+        // Something first seen over here hasn't crossed. What came from the
+        // other side has, once it is flying steadily over here (counted from
+        // when it got here).
+        if (!tr.some((p) => p.side && p.side !== side)) this.lastSide = side;
+        else if (this.trackFlying(3, side)) {
+          events.push({ type: 'cross', t: this.sideT, to: side < 0 ? 'L' : 'R' });
+          this.lastSide = side;
+        }
       }
-      this.lastSide = side;
     }
     this.checkStroke(t, x, y, events);
     if (tr.length >= 5) this.checkBounce(events);
@@ -1012,12 +1084,23 @@ export class BallTracker {
     const s = x * this.axis[0] + y * this.axis[1];
     const pxPerCm = this.lenPx / TABLE.L;
     const turn = 14 * pxPerCm; // the ball has to come back 14 cm
-    const k = this.stroke;
     // A long gap, or a jump faster than any shot (30 m/s), starts afresh.
-    const reach = k ? (t - k.lastT) * 3000 * pxPerCm + 3 * this.D : 0;
-    if (!k || t - k.lastT > 0.5 || Math.abs(s - k.lastS) > reach) {
-      this.stroke = { dir: 0, start: s, ext: s, at: { t, x, y }, lastT: t, lastS: s };
-      return;
+    const fits = (k, gap = 0.5) => k && t - k.lastT <= gap && Math.abs(s - k.lastS) <= (t - k.lastT) * 3000 * pxPerCm + 3 * this.D;
+    let k = this.stroke;
+    if (!fits(k)) {
+      // Often the tracker has only gone to something else for a moment (a
+      // bat or a hand right by the ball, while the bat hides it): keep the
+      // stroke aside, and carry on with it when the ball is back.
+      const back = fits(this.parked, 0.3);
+      const keep = k && t - k.lastT <= 0.5 ? k : null;
+      if (back) {
+        k = this.stroke = this.parked;
+        this.parked = keep;
+      } else {
+        if (keep) this.parked = keep;
+        this.stroke = { dir: 0, start: s, ext: s, at: { t, x, y }, lastT: t, lastS: s };
+        return;
+      }
     }
     k.lastT = t;
     k.lastS = s;
@@ -1033,8 +1116,14 @@ export class BallTracker {
       // net: roughly how far from the net it turned, in cm (a ball off the
       // net cord turns right at it; players hit it well away).
       const net = (Math.abs(this.netSide(a.x, a.y)) / this.netLen / this.lenPx) * TABLE.L;
-      events.push({ type: 'hit', t: a.t, x: a.x, y: a.y, side: this.sideAt(a.x, a.y), net });
+      k.hit = { type: 'hit', t: a.t, x: a.x, y: a.y, side: this.sideAt(a.x, a.y), net };
       Object.assign(k, { dir: -k.dir, ext: s, at: { t, x, y } });
+    }
+    // The hit counts once the ball is seen flying steadily away from it.
+    if (k.hit && t - k.hit.t > 0.5) k.hit = null;
+    if (k.hit && this.trackFlying(3, k.dir)) {
+      events.push(k.hit);
+      k.hit = null;
     }
   }
 

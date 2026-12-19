@@ -1,11 +1,12 @@
 // Offline support: keep the app's files on the phone.
-const VERSION = 'rallycam-v12';
+const VERSION = 'rallycam-v14';
 const FONTS = 'rallycam-fonts-v1';
 const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
 const FILES = [
   './', 'index.html', 'css/style.css', 'manifest.webmanifest',
   'js/app.js', 'js/match.js', 'js/referee.js', 'js/vision.js', 'js/geometry.js', 'js/demo.js',
   'js/replay.js', 'js/replay-player.js', 'js/replay-worker.js', 'js/rally.js', 'js/shotmap.js', 'js/spin.js', 'js/board.js', 'js/lock.js',
+  'js/steady.js', 'js/tablefind.js', 'js/find-worker.js',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];
 

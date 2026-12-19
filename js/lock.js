@@ -91,10 +91,14 @@ export class TableLock {
   // well it matches. guess: where to start (the last answer), or null for
   // the same place. search: after the phone has moved a long way, also
   // start from the likeliest places up to a fifth of the picture away.
-  align(img, guess = null, { search = false } = {}) {
+  align(img, guess = null, { search = false, fine = false } = {}) {
     const ref = this.ref;
     if (!ref || img.width !== ref.W || img.height !== ref.H) return null;
-    const cur = (this.cur = pyramid(img, this.cur));
+    // From a close guess (the last frame's answer, moved on), the finer
+    // levels alone: quicker, and the room around the table, blurred into
+    // its edges at the coarse levels, can't pull the match.
+    const top = fine && !search ? 1 : LEVELS - 1;
+    const cur = (this.cur = pyramid(img, this.cur, top));
     const { W, H } = ref;
     const s = W / 2;
     const N = [1 / s, 0, -W / 2 / s, 0, 1 / s, -H / 2 / s, 0, 0, 1];
@@ -105,7 +109,7 @@ export class TableLock {
     // the table's edges (not the larger share: an answer that pushes part
     // of the table off the picture has less left to get wrong).
     const tryFrom = (start) => {
-      const G = refine(ref, cur, start, W, H);
+      const G = refine(ref, cur, start, W, H, top);
       if (!G) return false;
       const q = quality(ref.levels[0], cur.levels[0], G, W, H);
       if (!best || q.ok > best.q.ok || (q.ok === best.q.ok && q.found > best.q.found)) best = { G, q };
@@ -120,9 +124,9 @@ export class TableLock {
 }
 
 // Coarse to fine from a start.
-function refine(ref, cur, G, W, H) {
+function refine(ref, cur, G, W, H, top = LEVELS - 1) {
   let any = false;
-  for (let l = LEVELS - 1; l >= 0; l--) {
+  for (let l = top; l >= 0; l--) {
     const S = ref.levels[l], L = cur.levels[l];
     if (S.n < 12) continue;
     for (let it = 0; it < 20; it++) {
@@ -141,7 +145,7 @@ function refine(ref, cur, G, W, H) {
 // The picture as three channels (brightness and two colour differences),
 // at each level, with the local average taken off. `into` reuses the
 // arrays from the last call.
-function pyramid(img, into) {
+function pyramid(img, into, top = LEVELS - 1) {
   const { width: W, height: H, data } = img;
   const out = into && into.W === W && into.H === H ? into : { W, H, levels: [] };
   const F = (out.full ||= [0, 1, 2].map(() => new Float32Array(W * H)));
@@ -152,7 +156,7 @@ function pyramid(img, into) {
     F[2][p] = (r + g - 2 * b) / 4;
   }
   let src = F, sw = W, sh = H;
-  for (let l = 0; l < LEVELS; l++) {
+  for (let l = 0; l <= top; l++) {
     // The finest level is the picture itself, lightly smoothed: matching on
     // a smaller copy, thin lines (a pixel wide here) shift unevenly.
     const w = l ? sw >> 1 : sw, h = l ? sh >> 1 : sh;
@@ -289,6 +293,22 @@ function nearTable(q, pad) {
   return (x, y) => lines.every(([a, b, c]) => a * x + b * y + c >= -pad);
 }
 
+// Whether the edge at p (slope gx, gy) is soft: still sloping the same way
+// two pixels further on, either side, as the edge of a blur of light is.
+// A painted line's edges, and the table's, are a pixel or so wide.
+function soft(a, p, gx, gy, w, h) {
+  const g = Math.hypot(gx, gy) || 1e-9, nx = gx / g, ny = gy / g;
+  const x = p % w, y = (p - x) / w;
+  for (const d of [2, -2]) {
+    const xx = Math.round(x + nx * d), yy = Math.round(y + ny * d);
+    if (xx < 1 || yy < 1 || xx > w - 2 || yy > h - 2) continue;
+    const q = yy * w + xx;
+    const sx = (a[q + 1] - a[q - 1]) / 2, sy = (a[q + w] - a[q - w]) / 2;
+    if (sx * nx + sy * ny > 0.5 * g) return true;
+  }
+  return false;
+}
+
 // The reference's strongest edges at one level, spread out: in each small
 // cell, the steepest spot of each channel. Each keeps its place (in units
 // of half the picture's width, from its middle), its value, its slope, and
@@ -304,8 +324,15 @@ function makeSamples(L, W, H, corners, net) {
   // Just the table's outline from outside: its legs and apron, and the
   // room behind, are nearer or further than the table top, and shift
   // against it when the phone moves sideways.
-  const inside = nearTable(corners, Math.max(4, 2 * k));
-  const netPad = 2 + 1.5 * k;
+  // Right at the outline at the finest levels: the room just past the far
+  // edge (a skirting board, say) shifts against it when the phone moves,
+  // and would pull the match along. Coarser levels need a little of the
+  // outline's outside to see the edge at all.
+  const inside = nearTable(corners, k <= 2 ? 0 : Math.max(4, 2 * k));
+  // The net stands up off the table, so the edges around it (its mesh, its
+  // shadow) shift against the table top when the phone moves: a wide band
+  // round it counts as the net.
+  const netPad = 8 + 1.5 * k;
   const ax0 = corners.fr[0] - corners.fl[0] + corners.nr[0] - corners.nl[0];
   const ay0 = corners.fr[1] - corners.fl[1] + corners.nr[1] - corners.nl[1];
   const al = Math.hypot(ax0, ay0) || 1;
@@ -316,6 +343,18 @@ function makeSamples(L, W, H, corners, net) {
     const gx = (a[p + 1] - a[p - 1]) / 2, gy = (a[p + w] - a[p - w]) / 2;
     return gx * gx + gy * gy;
   };
+  // The faintest edge used: GRAD_MIN, or at the finer levels, well clear of
+  // the picture's grain (three times the typical slope on the table, per
+  // channel). At the coarse levels the table is small and its lines are
+  // most of it: they'd set the bar.
+  const floor2 = [0, 1, 2].map((c) => {
+    if (k > 2) return GRAD_MIN * GRAD_MIN;
+    const a = ch[c], gs = [];
+    for (let y = 2; y < h - 2; y += 2) for (let x = 2; x < w - 2; x += 2) if (inside((x + 0.5) * k, (y + 0.5) * k)) gs.push(grad2(a, y * w + x));
+    if (!gs.length) return GRAD_MIN * GRAD_MIN;
+    gs.sort((p, q) => p - q);
+    return Math.max(GRAD_MIN * GRAD_MIN, 9 * gs[gs.length >> 1]);
+  });
   for (let y0 = 2; y0 < h - 2; y0 += cell) {
     for (let x0 = 2; x0 < w - 2; x0 += cell) {
       const best = [0, 0, 0, 0, 0, 0], where = [-1, -1, -1, -1, -1, -1]; // the table's, then the net's
@@ -332,9 +371,12 @@ function makeSamples(L, W, H, corners, net) {
         }
       }
       for (let c = 0; c < 6; c++) {
-        if (best[c] <= GRAD_MIN * GRAD_MIN) continue;
+        if (best[c] <= floor2[c % 3]) continue;
         const ci = c % 3, p = where[c], a = ch[ci];
         const gx = (a[p + 1] - a[p - 1]) / 2, gy = (a[p + w] - a[p - w]) / 2;
+        // Only sharp edges at the finer levels: the soft edge of a light's
+        // shine on the top moves over it when the phone moves.
+        if (k <= 2 && soft(a, p, gx, gy, w, h)) continue;
         const kind = c >= 3 ? 2 : Math.abs(gx * ax + gy * ay) > 0.5 * Math.sqrt(best[c]) ? 1 : 0;
         lists[ci][kind].push([best[c], p]);
       }

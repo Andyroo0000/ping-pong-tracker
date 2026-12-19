@@ -10,6 +10,7 @@ const K_AIR = (1.2 * Math.PI * R * R) / (2 * MASS); // air force per (coefficien
 const STEP = 1 / 240; // physics step (s)
 const TL = 2.74, TW = 1.525, NET_H = 0.1525;
 const WALL_Y = TW + 2.5; // the wall behind the table (m)
+const FLOOR = -0.76, CEIL = 1.74; // the floor and ceiling, from the table top (m)
 const rand = (a, b) => a + Math.random() * (b - a);
 const opp = (s) => (s === 'L' ? 'R' : 'L');
 // The tests also run the simulation in workers, where there is no document.
@@ -119,7 +120,20 @@ export class DemoTable {
   //     faint streak the way a real camera does (1/60 is typical indoors);
   //   players: draw people at the ends (true, or { L, R } colours);
   //   glare: shine from ceiling lights on the table top;
-  //   camera: { back, height, side, f } to move the camera.
+  //   camera: { back, height, side, f, aim } to move the camera (metres
+  //     from the near edge, above the table top, along from the net; the
+  //     lens's focal length in pixels of the 1280-wide picture; the point
+  //     it looks at);
+  //   room: a real-looking room (see makeRoom) instead of two flat colours,
+  //     with the table's lines as wide as real ones, a net you can see
+  //     through, and the shine of the ceiling lights where the camera
+  //     would see it;
+  //   hand: the phone held in someone's hand (see makeHand): 1 for a
+  //     steady hand, more for a shakier one.
+  //   place: { at, carry, camera }: the phone, held in the hand until `at`
+  //     seconds (look.hand, at look.camera), is then carried over `carry`
+  //     seconds and stood still at `camera` (as above): a table scanned
+  //     with the phone in the hand, and the phone then put down.
   constructor({ getServerSide, isReady, isHeld, mayServe, onPoint, theme, look = {} }) {
     this.getServerSide = getServerSide;
     this.isReady = isReady || (() => true);
@@ -130,18 +144,14 @@ export class DemoTable {
     this.look = look;
     this.canvas = makeCanvas(1280, 720);
     this.ctx = this.canvas.getContext('2d');
-    const cam = look.camera || {};
-    this.f = cam.f ?? 950;
-    const C = [TL / 2 + (cam.side ?? 0), -(cam.back ?? 2.3), cam.height ?? 0.95];
-    const T = [TL / 2, 0.7, -0.05];
-    const fw = norm(sub(T, C));
-    const rt = norm(cross(fw, [0, 0, 1]));
-    this.cam = { C, fw, rt, up: cross(rt, fw) };
-    this.home = this.cam;
+    this.room = look.room ? makeRoom(look.room) : null;
+    this.hand = look.hand ? makeHand(look.hand) : null;
+    this.placeCamera(look.camera);
     // Where the wall meets the floor behind the table: put so that it is
     // where the room's colours change (0.555 of the way down) from where
     // the camera starts, so a moved camera sees the room move too.
     {
+      const C = this.cam.C;
       const a = WALL_Y - C[1], t = (360 - 0.555 * 720) / this.f;
       const { fw: f, up: u } = this.cam;
       this.wallZ = C[2] + (a * (t * f[1] - u[1])) / (u[2] - t * f[2]);
@@ -168,6 +178,43 @@ export class DemoTable {
     this.waitPlan(2.0);
   }
 
+  // Put the camera somewhere else in the same room: { back, height, side,
+  // f, aim } as for look.camera. setPose then moves it from there.
+  placeCamera(cam = {}) {
+    this.f = cam.f ?? this.f ?? 950;
+    const { C, T } = camAt(cam);
+    this.pointAt(C, T);
+  }
+
+  pointAt(C, T) {
+    const fw = norm(sub(T, C));
+    const rt = norm(cross(fw, [0, 0, 1]));
+    this.cam = this.home = { C, fw, rt, up: cross(rt, fw) };
+  }
+
+  // Where the phone is at time t (look.place): in the hand where the table
+  // was scanned, carried, then stood still.
+  placePose(t) {
+    const { at, carry = 2.5, camera } = this.look.place;
+    if (t < at) {
+      this.placeCamera(this.look.camera);
+      if (this.hand) this.setPose(this.hand.at(t));
+      return;
+    }
+    if (t >= at + carry) return this.placeCamera(camera);
+    // On the way: where it looks swings round from one to the other, and it
+    // bobs and sways with each step.
+    const a = camAt(this.look.camera), b = camAt(camera);
+    const u = (t - at) / carry, s = u * u * (3 - 2 * u);
+    const mix = (p, q) => p.map((v, i) => v + (q[i] - v) * s);
+    const step = Math.sin(2 * Math.PI * 1.8 * (t - at)) * Math.sin(Math.PI * u);
+    const C = mix(a.C, b.C);
+    C[2] += 0.025 * step;
+    const T = mix(a.T, b.T);
+    T[0] += 0.12 * step;
+    this.pointAt(C, T);
+  }
+
   // Move the camera from where it started, like a phone that slips or is
   // put back a little differently (for testing the table lock): dx along
   // the table, dy further back, dz up (metres); yaw, pitch (up) and roll
@@ -188,6 +235,27 @@ export class DemoTable {
     const d = sub([x, y, z], this.cam.C);
     const zc = dot(d, this.cam.fw);
     return [640 + (this.f * dot(d, this.cam.rt)) / zc, 360 - (this.f * dot(d, this.cam.up)) / zc, zc];
+  }
+
+  // A flat shape in the room (points in metres), cut off where it passes
+  // behind the camera, so a floor that runs under the phone still draws.
+  shape(c, pts, fill) {
+    const { C, fw } = this.cam;
+    const near = 0.05;
+    const depth = (p) => dot(sub(p, C), fw);
+    const kept = [];
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length];
+      const da = depth(a), db = depth(b);
+      if (da >= near) kept.push(a);
+      if ((da >= near) !== (db >= near)) {
+        const t = (near - da) / (db - da);
+        kept.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]);
+      }
+    }
+    if (kept.length < 3) return false;
+    poly(c, kept.map((p) => this.project(p)), fill);
+    return true;
   }
 
   // Table corners as fractions of the frame, for instant calibration.
@@ -512,6 +580,8 @@ export class DemoTable {
 
   draw() {
     const c = this.ctx;
+    if (this.look.place) this.placePose(this.t);
+    else if (this.hand) this.setPose(this.hand.at(this.t));
     const P = (x, y, z) => this.project([x, y, z]);
     // Room: the wall, and the floor in front of it. (Turned and moved with
     // the line where they meet, for a camera that has moved.)
@@ -521,7 +591,8 @@ export class DemoTable {
     g.addColorStop(0.56, '#6b5a48');
     g.addColorStop(1, '#4b3e31');
     c.fillStyle = g;
-    if (this.cam === this.home) c.fillRect(0, 0, 1280, 720);
+    if (this.room) this.drawRoom(c);
+    else if (this.cam === this.home) c.fillRect(0, 0, 1280, 720);
     else {
       const [u1, v1] = P(TL / 2 - 3, WALL_Y, this.wallZ), [u2, v2] = P(TL / 2 + 3, WALL_Y, this.wallZ);
       const ang = Math.atan2(v2 - v1, u2 - u1);
@@ -540,20 +611,23 @@ export class DemoTable {
       line(c, P(x, y, -0.03), P(x, y, -0.76));
     }
     if (this.people) this.drawLegs(c);
-    // Apron and top
-    poly(c, [P(0, 0, 0), P(TL, 0, 0), P(TL, 0, -0.03), P(0, 0, -0.03)], shade(this.theme.table, -0.35));
-    poly(c, [P(0, 0, 0), P(TL, 0, 0), P(TL, TW, 0), P(0, TW, 0)], this.theme.table);
-    c.strokeStyle = '#f4f4f0';
-    c.lineWidth = 3;
-    c.beginPath();
-    for (const [a, b2] of [[[0, 0], [TL, 0]], [[TL, 0], [TL, TW]], [[TL, TW], [0, TW]], [[0, TW], [0, 0]]]) {
-      const p1 = P(a[0], a[1], 0), p2 = P(b2[0], b2[1], 0);
-      c.moveTo(p1[0], p1[1]);
-      c.lineTo(p2[0], p2[1]);
+    if (this.room) this.drawTop(c);
+    else {
+      // Apron and top
+      poly(c, [P(0, 0, 0), P(TL, 0, 0), P(TL, 0, -0.03), P(0, 0, -0.03)], shade(this.theme.table, -0.35));
+      poly(c, [P(0, 0, 0), P(TL, 0, 0), P(TL, TW, 0), P(0, TW, 0)], this.theme.table);
+      c.strokeStyle = '#f4f4f0';
+      c.lineWidth = 3;
+      c.beginPath();
+      for (const [a, b2] of [[[0, 0], [TL, 0]], [[TL, 0], [TL, TW]], [[TL, TW], [0, TW]], [[0, TW], [0, 0]]]) {
+        const p1 = P(a[0], a[1], 0), p2 = P(b2[0], b2[1], 0);
+        c.moveTo(p1[0], p1[1]);
+        c.lineTo(p2[0], p2[1]);
+      }
+      c.stroke();
+      c.lineWidth = 1;
+      line(c, P(0, TW / 2, 0), P(TL, TW / 2, 0));
     }
-    c.stroke();
-    c.lineWidth = 1;
-    line(c, P(0, TW / 2, 0), P(TL, TW / 2, 0));
     if (this.look.glare) this.drawGlare(c);
     // Shadow
     const b = this.ball;
@@ -565,10 +639,13 @@ export class DemoTable {
       c.fill();
     }
     // Net (edge-on from the camera, so a thin band)
-    poly(c, [P(TL / 2, -0.15, 0), P(TL / 2, TW + 0.15, 0), P(TL / 2, TW + 0.15, NET_H), P(TL / 2, -0.15, NET_H)], 'rgba(25,25,30,0.85)');
-    c.strokeStyle = '#ddd';
-    c.lineWidth = 2;
-    line(c, P(TL / 2, -0.15, NET_H), P(TL / 2, TW + 0.15, NET_H));
+    if (this.room) this.drawNet(c);
+    else {
+      poly(c, [P(TL / 2, -0.15, 0), P(TL / 2, TW + 0.15, 0), P(TL / 2, TW + 0.15, NET_H), P(TL / 2, -0.15, NET_H)], 'rgba(25,25,30,0.85)');
+      c.strokeStyle = '#ddd';
+      c.lineWidth = 2;
+      line(c, P(TL / 2, -0.15, NET_H), P(TL / 2, TW + 0.15, NET_H));
+    }
     // Paddles follow the ball on their side
     const bats = [];
     for (const s of ['L', 'R']) {
@@ -612,9 +689,21 @@ export class DemoTable {
     } else {
       this.trail = [];
     }
-    c.fillStyle = 'rgba(255,255,255,0.5)';
-    c.font = '600 18px system-ui, sans-serif';
-    c.fillText('SIMULATION', 24, 40);
+    // A phone's lens is darker toward the picture's corners.
+    if (this.room) {
+      const v = c.createRadialGradient(640, 360, 200, 640, 360, 760);
+      v.addColorStop(0, 'rgba(0,0,0,0)');
+      v.addColorStop(1, `rgba(0,0,0,${this.room.vignette})`);
+      c.fillStyle = v;
+      c.fillRect(0, 0, 1280, 720);
+    }
+    // (Not on a phone in the hand: a label fixed to the screen moves
+    // against the table there, which nothing in a real picture does.)
+    if (!this.hand) {
+      c.fillStyle = 'rgba(255,255,255,0.5)';
+      c.font = '600 18px system-ui, sans-serif';
+      c.fillText('SIMULATION', 24, 40);
+    }
   }
 
   // Where the ball was at time t (for the shutter's streak).
@@ -676,6 +765,82 @@ export class DemoTable {
       oc.fill();
     }
     c.drawImage(o, 0, 0, w, h, x0, y0, w, h);
+  }
+
+  // The room (look.room): the wall behind the table with its door, window
+  // and shelf, the floor, and the table's shadow on it.
+  drawRoom(c) {
+    const rm = this.room;
+    c.fillStyle = rm.ceiling;
+    c.fillRect(0, 0, 1280, 720);
+    this.shape(c, [[-8, WALL_Y, FLOOR], [TL + 8, WALL_Y, FLOOR], [TL + 8, WALL_Y, CEIL], [-8, WALL_Y, CEIL]], rm.wall);
+    for (const it of rm.items) this.shape(c, it.pts, it.fill);
+    this.shape(c, [[-8, -4, FLOOR], [TL + 8, -4, FLOOR], [TL + 8, WALL_Y, FLOOR], [-8, WALL_Y, FLOOR]], rm.seam);
+    for (const b of rm.floor) this.shape(c, b.pts, b.fill);
+    this.shape(c, [[0.1, 0.05, FLOOR], [TL - 0.1, 0.05, FLOOR], [TL - 0.1, TW - 0.05, FLOOR], [0.1, TW - 0.05, FLOOR]], 'rgba(0,0,0,0.3)');
+  }
+
+  // The table top as a real one looks (look.room): a 2.5 cm thick top,
+  // white lines 2 cm wide along its edges and 3 mm down the middle, and the
+  // ceiling lights shining off it.
+  drawTop(c) {
+    const col = this.theme.table;
+    const s = (pts, fill) => this.shape(c, pts, fill);
+    s([[0, 0, 0], [TL, 0, 0], [TL, 0, -0.025], [0, 0, -0.025]], shade(col, -0.4));
+    s([[0, 0, 0], [0, TW, 0], [0, TW, -0.025], [0, 0, -0.025]], shade(col, -0.5));
+    s([[TL, 0, 0], [TL, TW, 0], [TL, TW, -0.025], [TL, 0, -0.025]], shade(col, -0.5));
+    s([[0, 0, 0], [TL, 0, 0], [TL, TW, 0], [0, TW, 0]], col);
+    const wl = 0.02, wc = 0.0015, white = '#eeeeea';
+    s([[0, 0, 0], [TL, 0, 0], [TL, wl, 0], [0, wl, 0]], white);
+    s([[0, TW - wl, 0], [TL, TW - wl, 0], [TL, TW, 0], [0, TW, 0]], white);
+    s([[0, 0, 0], [wl, 0, 0], [wl, TW, 0], [0, TW, 0]], white);
+    s([[TL - wl, 0, 0], [TL, 0, 0], [TL, TW, 0], [TL - wl, TW, 0]], white);
+    s([[0, TW / 2 - wc, 0], [TL, TW / 2 - wc, 0], [TL, TW / 2 + wc, 0], [0, TW / 2 + wc, 0]], white);
+    // Each ceiling light is seen in the top as if in a dull mirror: where
+    // the line from the camera to the light's reflection meets the table.
+    const { C } = this.cam;
+    const P = (p) => this.project(p);
+    const top = [P([0, 0, 0]), P([TL, 0, 0]), P([TL, TW, 0]), P([0, TW, 0])];
+    if (top.some((q) => q[2] < 0.05)) return;
+    c.save();
+    c.beginPath();
+    top.forEach(([u, v], i) => (i ? c.lineTo(u, v) : c.moveTo(u, v)));
+    c.closePath();
+    c.clip();
+    const k = C[2] / (C[2] + CEIL);
+    for (const lamp of this.room.lamps) {
+      for (let j = 0; j <= 8; j++) {
+        const L = [lamp.x0 + ((lamp.x1 - lamp.x0) * j) / 8, lamp.y, -CEIL];
+        const q = [C[0] + (L[0] - C[0]) * k, C[1] + (L[1] - C[1]) * k, 0];
+        const [u, v, z] = P(q);
+        if (z < 0.05) continue;
+        const r = (this.f * this.room.spread) / z;
+        const g = c.createRadialGradient(u, v, 0, u, v, r);
+        g.addColorStop(0, `rgba(255,255,250,${this.room.shine})`);
+        g.addColorStop(1, 'rgba(255,255,250,0)');
+        c.fillStyle = g;
+        c.fillRect(u - r, v - r, 2 * r, 2 * r);
+      }
+    }
+    c.restore();
+  }
+
+  // A real net (look.room): dark mesh you can see the table through, a
+  // white band along its top, and the posts that hold it.
+  drawNet(c) {
+    const x = TL / 2, y0 = -0.1525, y1 = TW + 0.1525;
+    const P = (p) => this.project(p);
+    for (const y of [y0, y1]) this.shape(c, [[x - 0.012, y, 0], [x + 0.012, y, 0], [x + 0.012, y, NET_H + 0.01], [x - 0.012, y, NET_H + 0.01]], '#121318');
+    this.shape(c, [[x, y0, 0.004], [x, y1, 0.004], [x, y1, NET_H], [x, y0, NET_H]], 'rgba(16,20,34,0.6)');
+    // Seen edge-on it is still a few millimetres thick.
+    const a = P([x, y0, 0.004]), b = P([x, y1, 0.004]);
+    c.strokeStyle = 'rgba(16,20,34,0.75)';
+    c.lineWidth = Math.max(1, (this.f * 0.004) / ((a[2] + b[2]) / 2));
+    line(c, a, b);
+    const ta = P([x, y0, NET_H - 0.007]), tb = P([x, y1, NET_H - 0.007]);
+    c.strokeStyle = '#efefeb';
+    c.lineWidth = Math.max(1.2, (this.f * 0.015) / ((ta[2] + tb[2]) / 2));
+    line(c, ta, tb);
   }
 
   // Ceiling lights shining off the table top, burnt out white in the middle.
@@ -750,6 +915,126 @@ export class DemoTable {
     this.limb(c, sh, sh.map((v, k) => v + (el[k] - v) * 0.45), 0.11, m.shirt);
     this.limb(c, hand, hand, 0.09, m.skin);
   }
+}
+
+// A room for the harder tests (look.room: true, or { floor: 'wood',
+// 'tiles' or 'carpet' }): a floor with boards or tiles, whose lines run
+// the same ways as the table's, a wall with a bright window, a door and a
+// shelf, and ceiling lights that shine off the table top.
+function makeRoom(opt) {
+  const o = opt === true ? {} : opt;
+  const floorKind = o.floor ?? ['wood', 'tiles', 'carpet'][Math.floor(Math.random() * 3)];
+  const tone = (hex, k) => shade(hex, k);
+  const floor = [];
+  const y0 = -4, y1 = WALL_Y, x0 = -8, x1 = TL + 8;
+  if (floorKind === 'wood') {
+    const base = ['#8a6844', '#a07a52', '#6e5236'][Math.floor(Math.random() * 3)];
+    for (let y = y0; y < y1; y += 0.14) {
+      let x = x0 - Math.random() * 1.5;
+      while (x < x1) {
+        const len = rand(0.9, 1.9);
+        const g = 0.004;
+        floor.push({ pts: [[x + g, y + g, FLOOR], [x + len - g, y + g, FLOOR], [x + len - g, Math.min(y1, y + 0.14) - g, FLOOR], [x + g, Math.min(y1, y + 0.14) - g, FLOOR]], fill: tone(base, rand(-0.12, 0.1)) });
+        x += len;
+      }
+    }
+  } else if (floorKind === 'tiles') {
+    const base = ['#c9c4bb', '#b9bcc0', '#d6d0c4'][Math.floor(Math.random() * 3)];
+    for (let y = y0; y < y1; y += 0.4) {
+      for (let x = x0; x < x1; x += 0.4) {
+        const g = 0.004;
+        floor.push({ pts: [[x + g, y + g, FLOOR], [x + 0.4 - g, y + g, FLOOR], [x + 0.4 - g, Math.min(y1, y + 0.4) - g, FLOOR], [x + g, Math.min(y1, y + 0.4) - g, FLOOR]], fill: tone(base, rand(-0.04, 0.04)) });
+      }
+    }
+  } else {
+    const base = ['#5a5d63', '#6b5f55', '#4d5560'][Math.floor(Math.random() * 3)];
+    floor.push({ pts: [[x0, y0, FLOOR], [x1, y0, FLOOR], [x1, y1, FLOOR], [x0, y1, FLOOR]], fill: base });
+  }
+  const wall = ['#b9b4aa', '#9fa6ad', '#c8c1b2', '#7f8a93'][Math.floor(Math.random() * 4)];
+  const on = (xa, xb, za, zb) => [[xa, WALL_Y - 0.002, za], [xb, WALL_Y - 0.002, za], [xb, WALL_Y - 0.002, zb], [xa, WALL_Y - 0.002, zb]];
+  const items = [];
+  items.push({ pts: on(-8, TL + 8, FLOOR, FLOOR + 0.09), fill: '#e8e6e0' }); // skirting board
+  const dx = rand(-0.6, 0.6);
+  // A door with its frame
+  items.push({ pts: on(TL + 0.7 + dx, TL + 1.7 + dx, FLOOR, FLOOR + 2.1), fill: '#efede8' });
+  items.push({ pts: on(TL + 0.76 + dx, TL + 1.64 + dx, FLOOR, FLOOR + 2.04), fill: ['#7a5636', '#d9d4c8', '#4f4a44'][Math.floor(Math.random() * 3)] });
+  // A window with the bright day outside
+  items.push({ pts: on(-2.0 + dx, -0.7 + dx, FLOOR + 0.95, FLOOR + 2.05), fill: '#f4f3ef' });
+  items.push({ pts: on(-1.95 + dx, -1.375 + dx, FLOOR + 1.0, FLOOR + 2.0), fill: '#dfeaf3' });
+  items.push({ pts: on(-1.325 + dx, -0.75 + dx, FLOOR + 1.0, FLOOR + 2.0), fill: '#dfeaf3' });
+  // A shelf with boxes, and a poster
+  const sx = rand(0.3, 1.6);
+  items.push({ pts: on(sx, sx + 1.0, FLOOR + 1.3, FLOOR + 1.33), fill: '#3a3027' });
+  for (let k = 0; k < 4; k++) {
+    const bx = sx + 0.05 + k * 0.24, h = rand(0.12, 0.3);
+    items.push({ pts: on(bx, bx + rand(0.12, 0.2), FLOOR + 1.33, FLOOR + 1.33 + h), fill: ['#a23b2f', '#2f5d8a', '#e0c34a', '#3d7a4a', '#ddd'][Math.floor(Math.random() * 5)] });
+  }
+  const px = rand(1.9, 2.6);
+  items.push({ pts: on(px, px + 0.5, FLOOR + 1.45, FLOOR + 2.1), fill: ['#1f3b5c', '#7d2a2a', '#d8b04a'][Math.floor(Math.random() * 3)] });
+  return {
+    kind: floorKind,
+    floor,
+    seam: tone(floor[0].fill, -0.45),
+    wall,
+    ceiling: tone(wall, 0.12),
+    items,
+    // Strip lights along the table: two over it, and one further back,
+    // which is the one a phone held up beside the table sees shining off it.
+    lamps: [
+      { x0: TL / 2 - 1.5, x1: TL / 2 - 0.4, y: TW / 2 + rand(-0.3, 0.3) },
+      { x0: TL / 2 + 0.4, x1: TL / 2 + 1.5, y: TW / 2 + rand(-0.3, 0.3) },
+      { x0: TL / 2 - 0.6 + rand(-0.8, 0.8), x1: TL / 2 + 0.6 + rand(-0.8, 0.8), y: TW + rand(0.8, 1.6) },
+    ],
+    shine: o.shine ?? rand(0.25, 0.55), // how glossy the top is
+    spread: rand(0.06, 0.12), // how wide the shine (m)
+    vignette: rand(0.2, 0.4),
+  };
+}
+
+// The phone in someone's hand (look.hand: 1 for a steady hand, more for a
+// shakier one): it drifts a degree or two and a centimetre or two as they
+// breathe and sway, trembles a little many times a second, and now and then
+// they turn it a few degrees and then back.
+// A camera spec (look.camera) as where the camera is and the point it
+// looks at (metres).
+function camAt(cam = {}) {
+  return {
+    C: [TL / 2 + (cam.side ?? 0), -(cam.back ?? 2.3), cam.height ?? 0.95],
+    T: cam.aim ?? [TL / 2, 0.7, -0.05],
+  };
+}
+
+function makeHand(amount) {
+  const k = amount === true ? 1 : amount;
+  const waves = (n, f0, f1, a) => Array.from({ length: n }, () => ({ f: rand(f0, f1), p: rand(0, 2 * Math.PI), a: a * rand(0.6, 1.2) }));
+  // Degrees for turning, metres for moving.
+  const drift = { yaw: 1.2, pitch: 1.0, roll: 0.8, dx: 0.015, dy: 0.012, dz: 0.012 };
+  const parts = Object.entries(drift).map(([key, amp]) => [key, [
+    ...waves(4, 0.04, 0.35, (amp * k) / 2),
+    ...waves(2, 0.2, 0.5, (amp * k) / 4),
+    ...waves(3, 7, 12, (key[0] === 'd' ? 0.0003 : 0.05) * k),
+  ]]);
+  const turns = [];
+  for (let t = rand(5, 12); t < 7200; t += rand(8, 20)) turns.push({ t, yaw: rand(-3, 3) * k, pitch: rand(-2, 2) * k, d: rand(0.4, 0.9) });
+  return {
+    at(t) {
+      const pose = {};
+      for (const [key, ws] of parts) {
+        let v = 0;
+        for (const w of ws) v += w.a * Math.sin(2 * Math.PI * w.f * t + w.p);
+        pose[key] = v;
+      }
+      for (const r of turns) {
+        if (r.t > t) break;
+        if (t - r.t > 40) continue;
+        const u = Math.min(1, (t - r.t) / r.d);
+        const s = u * u * (3 - 2 * u) * Math.exp(-Math.max(0, t - r.t - r.d) / 5);
+        pose.yaw += r.yaw * s;
+        pose.pitch += r.pitch * s;
+      }
+      return pose;
+    },
+  };
 }
 
 function line(c, a, b) {

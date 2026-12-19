@@ -2,14 +2,16 @@ import { newMatch, awardPoint, currentServer, sideOf, teamOn, teamName, playerNa
 import { Referee } from './referee.js';
 import { BallTracker, detectTable, pickBallColor, colorContrast, missedBecause } from './vision.js';
 import { DemoTable } from './demo.js';
-import { orderCorners, polyArea, tableHomographies, applyH, TABLE, isConvex, slideNet } from './geometry.js';
+import { orderCorners, polyArea, tableHomographies, applyH, TABLE, isConvex, slideNet, solveHomography } from './geometry.js';
 import { ReplayBuffer, replayWindow } from './replay.js';
 import { ReplayPlayer } from './replay-player.js';
 import { rallyText, rallyStats } from './rally.js';
 import { mapFrame, drawTable, drawPlacements, prepCanvas } from './shotmap.js';
 import { cameraModel, rallySpin, SPIN_FPS } from './spin.js';
 import { buildStack, setCard, blankCard } from './board.js';
-import { TableLock, frameMove } from './lock.js';
+import { frameMove } from './lock.js';
+import { Follow, steadyROI, Stillness } from './steady.js';
+import { findTable, findTableAgain } from './tablefind.js';
 
 const $ = (s) => document.querySelector(s);
 const store = {
@@ -60,6 +62,17 @@ const S = {
   // picture is held still: `still` is the paused picture.
   refImg: null, lockH: null, lockGuess: null, lockOk: true, lockMiss: 0, lockAt: 0, lockLostAt: 0, lockSearch: false,
   still: null,
+  // Looking for the table again once the phone is put down somewhere new
+  // (see lookAgain): whether a look is under way, when the last one began,
+  // how long to wait before the next, and how many have found nothing.
+  // refGen counts changes of the reference, so a look that ends after
+  // one is let go.
+  // When the reference picture was taken, and when the phone was last seen
+  // moving (see settle).
+  looking: false, lookedAt: -Infinity, lookWait: 0, lookFails: 0, refGen: 0, refAt: 0, movedAt: -Infinity,
+  // The table was found, but the picture changed since (the phone turned,
+  // or another lens): it's looked for by its colour in the new picture.
+  findAnew: false,
 };
 
 const video = $('#video');
@@ -70,7 +83,10 @@ const pctx = proc.getContext('2d', { willReadFrequently: true });
 const maskCanvas = document.createElement('canvas');
 const mctx = maskCanvas.getContext('2d');
 const tracker = new BallTracker();
-const lock = new TableLock();
+// Follows the table from picture to picture (steady.js), with its lock.
+const follow = new Follow();
+const lock = follow.lock;
+const stillness = new Stillness(); // whether the phone is lying still
 const referee = new Referee({
   rallyTimeout: settings.rallyTimeout,
   onPoint: (side, reason, rally) => award(teamOn(S.match, side), reason, side, rally),
@@ -272,15 +288,39 @@ async function enterStage(source, file) {
 // The demo's camera can be moved for testing, e.g. ?demoCam=1.2 puts it
 // 1.2 m from the table (too close to see the near corners), or
 // ?demoCam=1.2,0.6,0.3 also sets its height and how far it is from the net.
+// The demo's camera from the address: demoCam=back,height,side (metres
+// from the table's near edge and top), demoLens=0.5 (the wide lens),
+// demoHand=1 (held in the hand: 0.5 steadier, 2 shakier), demoRoom=1
+// (a room round the table instead of plain dark) and demoPlace (the phone
+// put down somewhere else after the table is found: see below).
 function demoLook() {
-  const v = new URLSearchParams(location.search).get('demoCam');
-  if (!v) return {};
-  const [back, height, side] = v.split(',').map(Number);
-  const camera = {};
-  if (back > 0) camera.back = back;
-  if (height > 0) camera.height = height;
-  if (Number.isFinite(side)) camera.side = side;
-  return { camera };
+  const q = new URLSearchParams(location.search);
+  const look = {};
+  const v = q.get('demoCam');
+  if (v) {
+    const [back, height, side] = v.split(',').map(Number);
+    const camera = {};
+    if (back > 0) camera.back = back;
+    if (height > 0) camera.height = height;
+    if (Number.isFinite(side)) camera.side = side;
+    look.camera = camera;
+  }
+  if (Number(q.get('demoLens')) === 0.5) look.camera = { ...look.camera, f: 490 };
+  const hand = Number(q.get('demoHand'));
+  if (hand > 0) look.hand = hand;
+  if (q.get('demoRoom') === '1') look.room = true;
+  // demoPlace=back,height,side,at: the table is found with the phone where
+  // demoCam says (in the hand, with demoHand), and `at` seconds in (12 if
+  // not given) the phone is carried over and stood still there.
+  const pl = q.get('demoPlace');
+  if (pl) {
+    const [back, height, side, at] = pl.split(',').map(Number);
+    look.place = {
+      at: at > 0 ? at : 12, carry: 2.5,
+      camera: { back: back > 0 ? back : 2, height: height > 0 ? height : 0.6, side: Number.isFinite(side) ? side : 0, f: look.camera?.f },
+    };
+  }
+  return look;
 }
 
 const CAMERA = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60, max: 60 } };
@@ -366,8 +406,16 @@ function setupProc() {
   proc.width = S.procW;
   proc.height = S.procH;
   // A picture of another shape (the phone turned): the reference picture
-  // no longer fits, and the next picture takes its place.
-  if (S.refImg && (was[0] !== S.procW || was[1] !== S.procH)) dropRef();
+  // no longer fits. If the table's colour is known, it's looked for again
+  // in the new picture (scanned upright, say, then stood sideways); if
+  // not, the next picture takes the reference's place.
+  if (S.refImg && (was[0] !== S.procW || was[1] !== S.procH)) {
+    dropRef();
+    if (calib?.corners && calib.table) {
+      calib = { ...calib, corners: null, cornersBy: null };
+      lookAnew();
+    }
+  }
   configureTracker();
 }
 
@@ -385,8 +433,11 @@ const liveCornersPx = () => mapCorners(refCornersPx(), S.lockH);
 // placed (the reference), else the live one.
 const cornersPx = () => (S.still ? refCornersPx() : liveCornersPx());
 
+// The tracker works on the reference's view of the table, each picture
+// drawn back onto it (steady.js), so a phone held in the hand keeps its
+// background still.
 function configureTracker() {
-  const corners = liveCornersPx();
+  const corners = refCornersPx();
   if (!corners || !calib.ball || !S.procW) { tracker.ready = false; return; }
   tracker.setup({
     procW: S.procW, procH: S.procH, corners, ballRGB: calib.ball,
@@ -439,16 +490,36 @@ function processFrame() {
   S.frames++; // for the frame rate in the setup sheet
   pctx.drawImage(video, 0, 0, S.procW, S.procH);
   runLock(t);
-  const res = tracker.ready ? trackFrame(t) : null;
-  // Instant replay: keep this frame and where the ball was in it.
+  const res = tracker.ready && S.steadyOk ? trackFrame(t) : null;
+  // Instant replay: keep this frame and where the ball was in it (in this
+  // frame's own picture, not the reference's).
   replays.capture(video, t);
-  replays.note(t, res?.ball, res?.events, S.procW, S.procH);
+  replays.note(t, res?.ball && livePoint(res.ball), res?.events.map(livePoint), S.procW, S.procH);
   if (S.replayPending && t >= S.replayPending.readyAt) finishReplay();
 }
 
+// A spot the tracker reports (reference pixels) in the live picture: an
+// object with x and y, copied.
+const livePoint = (o) => {
+  if (!o || o.x == null || !S.lockH) return o;
+  const [x, y] = applyH(S.lockH, o.x, o.y);
+  return { ...o, x, y };
+};
+// [x, y] in the reference to the picture on screen now: the paused one is
+// the reference itself.
+const toLive = (x, y) => (S.lockH && !S.still ? applyH(S.lockH, x, y) : [x, y]);
+
+let roiBuf = null;
 function trackFrame(t) {
   const r = tracker.roi;
-  const res = tracker.process(pctx.getImageData(r.x, r.y, r.w, r.h), t);
+  // The phone has moved since the reference: this picture drawn back onto
+  // the reference's view, for the tracker.
+  let img;
+  if (S.lockH && S.frameImg) {
+    if (!roiBuf || roiBuf.width !== r.w || roiBuf.height !== r.h) roiBuf = new ImageData(r.w, r.h);
+    img = steadyROI(S.frameImg, S.lockH, r, roiBuf, { fill: tracker.frames ? tracker.bg : null, ref: S.refImg });
+  } else img = pctx.getImageData(r.x, r.y, r.w, r.h);
+  const res = tracker.process(img, t);
   watchShake(t);
   S.ball = res.ball;
   S.blobs = res.blobs;
@@ -491,62 +562,78 @@ function paintMask() {
 // ========================================================== table lock ===
 // The phone needn't stay put. The table's corners are set on one picture,
 // the reference: a still taken the moment the screen is touched, so a phone
-// held in the hand can wobble while they're placed. Each new picture is
-// matched against it (lock.js), so the outline follows the table when the
-// phone moves, and scoring waits while the table can't be found.
+// held in the hand can wobble while they're placed. Every new picture is
+// matched against it (lock.js, steady.js): the outline follows the table,
+// the tracker gets each picture drawn back onto the reference's view, so a
+// phone held in the hand scores like one on a stand, and scoring waits
+// while the table can't be found.
+//
+// The table can be found with the phone in the hand and the phone then
+// stood beside the table: once it lies still, the table is followed there
+// and its new view taken up (settle), or, if it was lost on the way,
+// looked for again by its colour (lookAgain).
 
-const LOCK_EVERY = { setup: 0.15, between: 0.3, rally: 0.6 }; // seconds between looks
 const LOST_AFTER = { setup: 0.6, between: 1.2, rally: 2.5 }; // seconds without the table
-const MOVE_ENOUGH = { setup: 0.5, between: 1.5, rally: 4 }; // pixels moved before the outline follows
+const MISSES_OK = 3; // pictures in a row the table can go unseen before the tracker waits too
+const STILL_FOR = 1; // seconds the phone must lie still before its new view counts
+const SETTLE_PX = 40; // how far the view must have moved to be taken up (pixels): further than a hand wanders
 
 function runLock(t) {
-  if (!calib?.corners || S.replayOpen || S.refLoading) return;
+  S.frameImg = null;
+  S.steadyOk = true;
+  if (!(calib?.corners || S.findAnew) || S.replayOpen || S.refLoading) return;
   const phase = S.calibrating ? 'setup' : referee.state === 'live' ? 'rally' : 'between';
-  if (t - S.lockAt < LOCK_EVERY[phase]) return;
-  S.lockAt = t;
   const img = pctx.getImageData(0, 0, S.procW, S.procH);
-  // No reference yet (a table set before there was a lock, or the picture
-  // changed shape): the table is where its corners say in this picture.
+  const still = stillness.push(img, t);
+  if (!still) { // moved: wherever it's put next, look straight away
+    S.lookWait = 0;
+    S.lookFails = 0;
+    S.movedAt = t;
+  }
+  if (!calib?.corners) return lookAgain(t, img, still); // the picture changed: the table is looked for in it
+  // No reference yet (a table set before there was a lock): the table is
+  // where its corners say in this picture.
   if (!S.refImg) return setRef(img);
   if (!lock.ref) return; // too little to match on: the camera is taken to stay put
-  const res = lock.align(img, S.lockGuess || S.lockH, { search: S.lockSearch });
-  // Still where it was, though too little of it shows to be sure (a player
-  // in front of an end, say): keep it there.
-  const same = res?.likely && res.fitAlong > 0.5 && frameMove(res.H, S.lockH, S.procW, S.procH) < 1.5;
-  if (res?.ok || same) {
+  S.frameImg = img;
+  const st = follow.step(img, { search: S.lockSearch });
+  S.lockSearch = false;
+  if (st?.ok) {
     S.lockMiss = 0;
     S.lockLostAt = 0;
-    S.lockSearch = false;
-    S.lockGuess = res.H;
-    if (res.ok) moveTable(res.H, phase);
-    if (!S.lockOk) foundTable();
+    S.lockH = st.H;
+    // Found again after it was lost: only once it's sure.
+    if (!S.lockOk && st.sure) foundTable();
+    S.steadyOk = S.lockOk;
+    if (S.lockOk) settle(t, img, still, st);
+    else lookAgain(t, img, still);
     return;
   }
-  S.lockGuess = null;
   S.lockMiss++;
-  S.lockSearch = S.lockMiss >= 2; // not where it was: look further afield
+  S.steadyOk = S.lockOk && S.lockMiss <= MISSES_OK;
   S.lockLostAt ||= t;
   if (S.lockOk && t - S.lockLostAt >= LOST_AFTER[phase]) lostTable();
+  if (!S.lockOk) lookAgain(t, img, still);
 }
 
-// The table is at H in the live picture: the outline follows once it has
-// moved enough to matter. In the middle of a rally only a big move counts,
-// and that rally can't be scored.
-function moveTable(H, phase) {
-  if (frameMove(H, S.lockH, S.procW, S.procH) < MOVE_ENOUGH[phase]) return;
-  S.lockH = H;
-  if (phase === 'rally') {
-    referee.interrupt(now());
-    toast('The camera moved, so that rally wasn\u2019t scored.', 3200);
-  }
-  configureTracker();
+// The picture changed (the phone turned, or another lens), so the table
+// is somewhere else in it: look for it there, by its colour.
+function lookAnew() {
+  S.findAnew = true;
+  S.lookFails = 0;
+  S.lookWait = 0;
+  if (!S.calibrating) referee.pause();
+  renderStatus();
+  if (S.calibrating) renderCalib();
 }
 
 function lostTable() {
   S.lockOk = false;
+  S.lookFails = 0;
+  S.lookWait = 0;
   if (!S.calibrating) {
     referee.pause();
-    toast('Lost the table. Point the camera back at it.', 4000);
+    toast('Lost the table. Stand the phone facing it and it will find it again.', 4000);
   }
   renderStatus();
   if (S.calibrating) renderCalib();
@@ -557,29 +644,153 @@ function foundTable() {
   if (S.calibrating) { renderStatus(); renderCalib(); } else resumeAuto();
 }
 
+// The phone was put down somewhere else and the table followed all the way
+// there. Once it lies still, the picture it sees now becomes the
+// reference, so the tracker watches the table as this camera sees it, not
+// drawn back onto the old view. Only if the phone really moved since the
+// reference was taken (a match on a thin sliver of table can wander a
+// little where the phone hasn't), on a sure match that held steady from the
+// picture before, and not in a rally (the tracker starts over).
+function settle(t, img, still, st) {
+  if (still < STILL_FOR || S.movedAt < S.refAt || !st.sure || !S.lockH || S.still || referee.state === 'live') return;
+  if (frameMove(S.lockH, null, S.procW, S.procH) < SETTLE_PX) return;
+  if (!follow.prev || frameMove(S.lockH, follow.prev, S.procW, S.procH) > 2) return;
+  rebase(S.lockH);
+  setRef(img);
+  saveCalib();
+}
+
+// The table is lost and the phone lies still: it has likely been stood
+// somewhere new, from where the table looks too different to follow. Look
+// for it there by its colour (tablefind.js) on a bigger picture than the
+// tracker's, off the page; and again every so often while it isn't found.
+function lookAgain(t, img, still) {
+  if (S.looking || still < STILL_FOR || !calib?.table || S.still || t - S.lookedAt < S.lookWait) return;
+  S.looking = true;
+  S.lookedAt = t;
+  const gen = S.refGen;
+  const big = grabBig();
+  const k = S.procW / big.width;
+  renderStatus();
+  if (S.calibrating) renderCalib();
+  const f0 = (calib.f ?? lensF()) * big.width;
+  finder.run({ kind: 'again', width: big.width, height: big.height, data: big.data, rgb: calib.table, f0 }).then((res) => {
+    S.looking = false;
+    // Found, or set by hand, meanwhile.
+    if (gen !== S.refGen || (calib?.corners ? S.lockOk : !S.findAnew)) return;
+    if (!res || res.fail) {
+      S.lookFails++;
+      S.lookWait = Math.min(30, 3 * 2 ** (S.lookFails - 1)); // 3, 6, 12, 24, 30 s
+      renderStatus();
+      if (S.calibrating) renderCalib();
+      return;
+    }
+    const corners = Object.fromEntries(Object.entries(res.corners).map(([q, [x, y]]) => [q, [x * k, y * k]]));
+    tableFoundAgain(corners, img, { f: res.f * k, cut: !Object.values(res.seen).every(Boolean) });
+  });
+}
+
+// corners: the table found again in img, where the phone is now. img
+// becomes the reference; the corners kept for undo move with the table.
+function tableFoundAgain(corners, img, { f, cut }) {
+  const K = ['nl', 'nr', 'fr', 'fl'];
+  const old = refCornersPx();
+  const M = old && solveHomography(K.map((q) => old[q]), K.map((q) => corners[q]));
+  if (M) rebase(M);
+  calib = { ...calib, corners: toUnit(corners), cornersBy: cut ? 'estimate' : 'tap', f: f / S.procW };
+  setRef(img);
+  saveCalib();
+  foundTable();
+  toast('Found the table again', 2500);
+}
+
+// A bigger picture than the tracker's, straight from the camera, for
+// finding the table: from a phone stood beside it, its lines are thin.
+let bigCanvas = null;
+function grabBig() {
+  const w = Math.min(960, S.vw), h = Math.round((w * S.vh) / S.vw);
+  bigCanvas ||= document.createElement('canvas');
+  if (bigCanvas.width !== w || bigCanvas.height !== h) {
+    bigCanvas.width = w;
+    bigCanvas.height = h;
+  }
+  const g = bigCanvas.getContext('2d', { willReadFrequently: true });
+  g.drawImage(video, 0, 0, w, h);
+  return g.getImageData(0, 0, w, h);
+}
+
+// The table is looked for off the page (find-worker.js), so the picture
+// and the scoreboard keep going meanwhile; on the page if the browser
+// can't. run({ kind: 'tap' or 'again', width, height, data, tap or rgb,
+// f0 }) gives a promise of what tablefind.js says (null: try again). The
+// data's buffer is handed over.
+const finder = {
+  worker: null, broken: false, seq: 0, waiting: new Map(),
+  start() {
+    try {
+      this.worker = new Worker(new URL('./find-worker.js', import.meta.url), { type: 'module' });
+    } catch (err) {
+      console.warn('[find] no worker, looking on the page instead:', err);
+      this.broken = true;
+      return;
+    }
+    this.worker.onmessage = (e) => {
+      const cb = this.waiting.get(e.data.id);
+      this.waiting.delete(e.data.id);
+      cb?.(e.data.res);
+    };
+    this.worker.onerror = (e) => {
+      console.warn('[find] worker failed, looking on the page instead:', e.message);
+      this.broken = true;
+      this.worker.terminate();
+      this.worker = null;
+      for (const cb of this.waiting.values()) cb(null);
+      this.waiting.clear();
+    };
+  },
+  run(msg) {
+    if (!this.worker && !this.broken) this.start();
+    if (this.worker) {
+      const id = ++this.seq;
+      return new Promise((resolve) => {
+        this.waiting.set(id, resolve);
+        this.worker.postMessage({ ...msg, id, data: msg.data.buffer }, [msg.data.buffer]);
+      });
+    }
+    return new Promise((resolve) => setTimeout(() => {
+      const img = { width: msg.width, height: msg.height, data: msg.data };
+      resolve(msg.kind === 'again' ? findTableAgain(img, msg.rgb, { f0: msg.f0 }) : findTable(img, msg.tap, { f0: msg.f0 }));
+    }, 30));
+  },
+};
+
 // img (a picture at the processing size) becomes the reference: the table
 // is where the corners are now, in it.
 function setRef(img) {
-  const moved = !!S.lockH;
   S.refImg = img;
-  S.lockH = S.lockGuess = null;
+  S.lockH = null;
+  S.refGen++;
+  S.refAt = now();
   updateRef();
-  if (moved) configureTracker();
+  configureTracker(); // the reference's view is the tracker's
 }
 // After the corners change: match on the table where they now are.
 function updateRef() {
   const c = refCornersPx();
+  if (c) S.findAnew = false; // there's a table again
   if (!c || !S.refImg) return;
-  lock.setReference(S.refImg, c); // false if too little to match on: the camera is taken to stay put
+  follow.setReference(S.refImg, c, S.lockH); // false if too little to match on: the camera is taken to stay put
+  S.refGen++;
   S.lockOk = true;
   S.lockMiss = 0;
   S.lockLostAt = 0;
   saveRef();
 }
 function dropRef() {
-  lock.clear();
+  follow.clear();
+  S.refGen++;
   S.refImg = null;
-  S.lockH = S.lockGuess = null;
+  S.lockH = null;
   S.lockOk = true;
   S.lockMiss = 0;
   S.lockLostAt = 0;
@@ -618,7 +829,7 @@ function pausePicture() {
   if (!S.refImg) return setRef(img); // no reference yet: the table is where its corners say, here
   let M = S.lockH;
   if (lock.ref) {
-    const res = lock.align(img, S.lockGuess || S.lockH);
+    const res = lock.align(img, S.lockH, { fine: true });
     if (res?.ok) M = res.H;
   }
   if (frameMove(M, null, S.procW, S.procH) < 0.5) return; // the reference's view: it stays
@@ -631,8 +842,6 @@ function pausePicture() {
 function resumePicture() {
   if (!S.still) return;
   S.still = null;
-  S.lockAt = 0;
-  S.lockGuess = null;
   S.lockSearch = true;
   showLoupe(null);
 }
@@ -663,10 +872,10 @@ async function loadRef() {
     const g = c.getContext('2d', { willReadFrequently: true });
     g.drawImage(im, 0, 0);
     S.refImg = g.getImageData(0, 0, r.w, r.h);
-    S.lockH = S.lockGuess = null;
-    lock.setReference(S.refImg, refCornersPx());
+    S.lockH = null;
+    follow.setReference(S.refImg, refCornersPx());
+    configureTracker();
     S.lockSearch = true; // the phone may be anywhere now
-    S.lockAt = 0;
   } catch {}
 }
 
@@ -904,13 +1113,13 @@ function drawOverlay() {
       if (b.t - a.t > 0.12) continue;
       c.strokeStyle = orange(0.2 + 0.7 * (1 - (t - b.t) / 0.45));
       c.beginPath();
-      c.moveTo(...toScreen(rect, a.x, a.y));
-      c.lineTo(...toScreen(rect, b.x, b.y));
+      c.moveTo(...toScreen(rect, ...toLive(a.x, a.y)));
+      c.lineTo(...toScreen(rect, ...toLive(b.x, b.y)));
       c.stroke();
     }
   }
   if (S.ball && t - S.lastFrameTime < 0.2) {
-    const [x, y] = toScreen(rect, S.ball.x, S.ball.y);
+    const [x, y] = toScreen(rect, ...toLive(S.ball.x, S.ball.y));
     c.strokeStyle = ORANGE;
     c.lineWidth = 3;
     c.beginPath();
@@ -920,7 +1129,7 @@ function drawOverlay() {
   // Bounce marks
   for (const m of S.marks) {
     const age = (t - m.t) / 2.5;
-    const [x, y] = toScreen(rect, m.x, m.y);
+    const [x, y] = toScreen(rect, ...toLive(m.x, m.y));
     c.globalAlpha = Math.max(0, 1 - age);
     if (m.kind === 'hit') {
       c.strokeStyle = '#fff';
@@ -1317,8 +1526,9 @@ function renderStatus() {
     ? `${playerName(m, s.player)} serves to ${playerName(m, s.receiver)}`
     : `${teamName(m, s.team)} to serve`;
   if (!S.auto) return setStatus(`Scoring by hand. ${who}`, 'paused');
+  if (S.findAnew) return setStatus(lostText(), 'paused');
   if (!tracker.ready) return setStatus('Set up the view to score automatically', 'paused');
-  if (!S.lockOk) return setStatus('Lost the table. Point the camera back at it', 'paused');
+  if (!S.lockOk) return setStatus(lostText(), 'paused');
   switch (referee.state) {
     case 'ready': return setStatus(who, 'ready');
     case 'live': {
@@ -1329,6 +1539,13 @@ function renderStatus() {
     case 'cooldown': return setStatus(m.cfg.mode === 'doubles' ? `Next, ${who}` : `${teamName(m, s.team)} serves next`, '');
     default: return setStatus(`Paused. ${who}`, 'paused');
   }
+}
+
+// What's said while the table can't be found.
+function lostText() {
+  if (S.looking) return 'Looking for the table\u2026';
+  if (S.lookFails >= 2) return 'Can\u2019t find the table from here. Stand the phone higher, with all of the table in view';
+  return 'Lost the table. Stand the phone facing it and it will find it again';
 }
 
 function setStatus(text, cls) {
@@ -1657,9 +1874,9 @@ function renderCalib() {
   const wide = S.lenses.find((l) => l.f < 0.6 && l.key !== S.lens);
   const by = calib?.cornersBy;
   $('#stepTable .hint').textContent = !hasTable
-    ? 'Tap the table top, or tap its 4 corners.'
+    ? (S.findAnew ? (S.looking ? lostText() : 'Hold the phone still, facing the table, to find it again. Or tap the table top.') : 'Tap the table top, or tap its 4 corners.')
     : !S.lockOk
-      ? 'Can\u2019t see the table where it was. Point the camera at it, or tap the table to find it again.'
+      ? (S.looking ? lostText() : `${lostText()}, or tap the table.`)
       : by === 'estimate'
       ? `It runs off the picture, so its ends are estimated. Check that the dashed line sits on the net.${wide ? ` The ${wide.label} lens can show all of it.` : ''}`
       : by === 'taps'
@@ -1722,6 +1939,7 @@ const tableState = () => ({
   corners: calib?.corners ? { ...calib.corners } : null,
   cornersBy: calib?.cornersBy ?? null,
   table: calib?.table ?? null,
+  f: calib?.f ?? null, // the lens's focal length as a share of the picture's width, if a table was found with it
   lens: S.lens ?? calib?.lens ?? null, // the lens in use (a table found before lenses were kept has none)
 });
 // Call before changing the table, so the change can be undone.
@@ -1730,7 +1948,7 @@ function rememberTable(state = tableState()) {
   if (tableHistory.length > 30) tableHistory.shift();
 }
 function setTable(st) {
-  calib = { ...(calib || {}), corners: st.corners, cornersBy: st.cornersBy, table: st.table, lens: st.lens ?? S.lens ?? null };
+  calib = { ...(calib || {}), corners: st.corners, cornersBy: st.cornersBy, table: st.table, f: st.f ?? null, lens: st.lens ?? S.lens ?? null };
   configureTracker();
   updateRef();
 }
@@ -1838,11 +2056,13 @@ async function useLens(key, { remember = true } = {}) {
   resumePicture();
   dropRef();
   if (remember) rememberTable(before);
-  // The table is somewhere else in another lens's picture.
-  setTable({ corners: null, cornersBy: null, table: null, lens: key });
+  // The table is somewhere else in another lens's picture: it's looked
+  // for there by its colour, if that's known.
+  setTable({ corners: null, cornersBy: null, table: before.table, f: null, lens: key });
   saveCalib();
   if (S.tool !== 'ball' && S.tool !== 'corners') S.tool = 'table';
-  if (remember) toast(`${lens.label} lens. Tap the table top to find it again.`);
+  if (before.corners && before.table) lookAnew();
+  if (remember) toast(S.findAnew ? `${lens.label} lens. Finding the table\u2026` : `${lens.label} lens. Tap the table top to find it again.`);
   renderCalib();
   return true;
 }
@@ -2073,7 +2293,7 @@ const pointerAt = (e) => {
 };
 
 overlay.addEventListener('pointerdown', (e) => {
-  if (!S.calibrating || !S.procW || S.grab || S.press) return;
+  if (!S.calibrating || !S.procW || S.grab || S.press || S.finding) return;
   // The picture holds still from the moment of the touch: whatever is
   // placed is placed on it, however the phone wobbles meanwhile. It stays
   // paused until the corners are placed (or Done), or the finger lifts.
@@ -2131,12 +2351,54 @@ overlay.addEventListener('pointerdown', (e) => {
     renderCalib();
     return;
   }
-  const res = detectTable(frame, px, py, { f0: lensF() * S.procW });
-  if (!res && (missedBecause === 'near' || missedBecause === 'far')) {
+  // Finding it takes a moment: say so.
+  S.finding = true;
+  toast('Finding the table\u2026', 1200);
+  findByTap(frame, px, py).then((lines) => {
+    S.finding = false;
+    tableFromTap(frame, px, py, lines);
+  });
+});
+
+// The table from a tap at (px, py) on its top in frame (the paused
+// picture), by its white lines (tablefind.js), which works from anywhere:
+// beside it or at an end, close up, with its ends or its near edge off
+// the picture. Off the page, on the picture itself; and if that finds
+// nothing, on a bigger copy of the paused picture, where the lines of a
+// table further off show better.
+async function findByTap(frame, px, py) {
+  const f0 = lensF() * S.procW;
+  const big = S.still?.canvas;
+  const first = await finder.run({ kind: 'tap', width: frame.width, height: frame.height, data: new Uint8ClampedArray(frame.data), tap: [px, py], f0 });
+  if ((first && !first.fail) || !big || big.width < 1.5 * S.procW) return first;
+  const w = Math.min(960, big.width), h = Math.round((w * big.height) / big.width), k = w / S.procW;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(big, 0, 0, w, h);
+  const img = g.getImageData(0, 0, w, h);
+  const res = await finder.run({ kind: 'tap', width: w, height: h, data: img.data, tap: [px * k, py * k], f0: f0 * k });
+  if (!res || res.fail) return first;
+  return { ...res, corners: Object.fromEntries(Object.entries(res.corners).map(([q, [x, y]]) => [q, [x / k, y / k]])), f: res.f / k };
+}
+
+// The table from a tap, found (or not) by its lines: else by its colour,
+// as before, and failing that a rough box to drag into place.
+function tableFromTap(frame, px, py, lines) {
+  const f0 = lensF() * S.procW;
+  let res = null;
+  if (lines && !lines.fail) {
+    res = { corners: lines.corners, color: lines.rgb, cut: !Object.values(lines.seen).every(Boolean), byLines: true, f: lines.f / S.procW };
+  } else {
+    const fill = detectTable(frame, px, py, { f0 });
+    if (fill) res = fill;
+  }
+  if (!res && (missedBecause === 'near' || missedBecause === 'far') && lines?.fail !== 'tap') {
     resumePicture();
     return toast(missedBecause === 'near'
-      ? 'The near edge of the table is out of the picture. Tilt the camera down a little, then tap the table again.'
-      : 'Could not see the table\u2019s far edge. Get all of the table top\u2019s width in the picture, or tap its 4 corners.', 5000);
+      ? 'Couldn\u2019t find the table. Tilt the camera down so the near edge of the table is in the picture, then tap the table again.'
+      : 'Couldn\u2019t find the table. Get all of the table top\u2019s width in the picture, then tap it again, or tap its 4 corners.', 5000);
   }
   rememberTable();
   let adjust = null;
@@ -2144,12 +2406,14 @@ overlay.addEventListener('pointerdown', (e) => {
     // Fall back to a rough box around the tap, to drag into place.
     const w = S.procW * 0.32, h = S.procH * 0.1;
     const box = { nl: [px - w, py + h], nr: [px + w, py + h], fr: [px + w * 0.7, py - h], fl: [px - w * 0.7, py - h] };
-    calib = { ...(calib || {}), corners: toUnit(box), cornersBy: 'guess' };
+    calib = { ...(calib || {}), corners: toUnit(box), cornersBy: 'guess', f: null };
     adjust = 'guess';
   } else {
-    calib = { ...(calib || {}), corners: toUnit(res.corners), cornersBy: res.cut ? 'estimate' : 'tap', table: res.color.map(Math.round) };
-    if (res.cut) adjust = 'estimate';
-    else toast('Table found');
+    calib = { ...(calib || {}), corners: toUnit(res.corners), cornersBy: res.cut ? 'estimate' : 'tap', table: res.color.map(Math.round), f: res.f ?? null };
+    // The colour fill only guesses where the ends are: check it. The
+    // lines say, from the whole table's shape.
+    if (res.cut && !res.byLines) adjust = 'estimate';
+    else toast(res.cut ? 'Table found. Its ends are off the picture, so they\u2019re worked out from what\u2019s in view.' : 'Table found', res.cut ? 4000 : 2000);
   }
   S.tool = calib.ball ? null : 'ball';
   configureTracker();
@@ -2160,7 +2424,7 @@ overlay.addEventListener('pointerdown', (e) => {
     resumePicture();
     renderCalib();
   }
-});
+}
 overlay.addEventListener('pointermove', (e) => {
   if (S.press) {
     S.press = pointerAt(e);
@@ -2228,11 +2492,18 @@ overlay.addEventListener('lostpointercapture', endDrag);
 
 async function calibrateDemo() {
   const d = S.demo;
-  // Give the background model a moment, then find the table like a user tap would.
+  // Give the background model a moment (and a slow device its first few
+  // pictures), then find the table like a user tap would.
+  const from = S.frames;
   await new Promise((r) => setTimeout(r, 400));
+  for (let k = 0; k < 50 && S.frames - from < 5; k++) await new Promise((r) => setTimeout(r, 100));
+  if (S.demo !== d) return; // left the demo meanwhile
   const [sx, sy] = d.tableSeed();
   const frame = pctx.getImageData(0, 0, S.procW, S.procH);
-  const res = detectTable(frame, sx * S.procW, sy * S.procH);
+  const f0 = (d.f / 1280) * S.procW;
+  const lines = findTable(frame, [sx * S.procW, sy * S.procH], { f0 });
+  const byLines = lines && !lines.fail;
+  const res = byLines ? lines : detectTable(frame, sx * S.procW, sy * S.procH, { f0 });
   const truth = d.corners();
   let corners = truth;
   let err = null;
@@ -2244,7 +2515,11 @@ async function calibrateDemo() {
   }
   console.info('[demo] table detection', res ? `max corner error ${err.toFixed(1)} px` : 'failed');
   S.demoCalib = { found: !!res, err };
-  calib = { corners, ball: d.theme.ball, ballKind: 'demo', table: null };
+  // The table's colour and the lens, as a tap would find them: for finding
+  // the table again if the camera moves (look.place, demoPlace).
+  const rgb = byLines ? lines.rgb : res?.color;
+  const f = byLines && corners !== truth ? lines.f / S.procW : d.f / 1280;
+  calib = { corners, ball: d.theme.ball, ballKind: 'demo', table: rgb ? rgb.map(Math.round) : null, f };
   setRef(frame);
   configureTracker();
   updateDemoBadge();
@@ -2328,7 +2603,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 
 renderForm();
 window.__ppc = {
-  S, referee, tracker, settings, renderHud, award, replays, player, lock,
+  S, referee, tracker, settings, renderHud, award, replays, player, lock, follow,
   showReplay(clip, meta) { S.replayPending = null; S.replay = { clip, meta }; openReplay(); },
   get calib() { return calib; },
 };

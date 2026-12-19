@@ -323,11 +323,12 @@ Things to know:
 
 ## Setting up the phone
 
-Put the phone **beside the table, in line with the net**, 1.5–3 m back and a
-bit higher than the table, held **sideways**. The whole table and some space
-above it should be in view. From that position the net is a straight line in
-the picture, so the app can tell which side the ball is on even when it is in
-the air.
+Put the phone **beside the table, in line with the net**, 1.5–3 m back and at
+least 40 cm higher than the table top, held **sideways**. The whole table and
+some space above it should be in view. From that position the net is a
+straight line in the picture, so the app can tell which side the ball is on
+even when it is in the air. You can set up with the phone in your hand and
+stand it there afterwards (see [Scan, then stand the phone](#scan-then-stand-the-phone)).
 
 These make the biggest difference to scoring, most first:
 
@@ -336,12 +337,75 @@ These make the biggest difference to scoring, most first:
   you have.
 - **60 fps.** The setup panel shows the rate the camera is giving. Phones
   often drop to 30 in dim light.
-- **A steady stand.** Rest the phone on something solid. If the picture
-  shakes, the app says so. A phone that gets knocked is fine: the outline
-  follows the table (see [When the phone can't stay put](#when-the-phone-cant-stay-put)).
+- **A steady stand, or a steady hand.** Rest the phone on something solid
+  if you can. No room for a stand? Hold it: the app follows the table in
+  every picture (see [Holding the phone](#holding-the-phone)).
 - **Shirts that aren't the ball's colour.** The app can follow a white shirt
   instead of a white ball. The ITTF's competition rules ask for this too.
 - **A clear view.** Nobody standing between the phone and the table.
+
+### Scan, then stand the phone
+
+You don't have to set up with the phone already on its stand. Set up with it
+in your hand, then put it down and leave it:
+
+1. Hold the phone sideways near the net, facing the table. Tap the table top,
+   then tap the ball or pick its colour. The picture holds still while you
+   touch it (see [Holding the phone](#holding-the-phone)).
+2. Press **Start scoring**.
+3. Stand the phone beside the table, level with the net, 1.5–3 m back and at
+   least 40 cm higher than the table top: on a tripod, a shelf, or a box on a
+   chair. Turn it to face the table, with all of the table in view, and let go.
+
+While you carry it, the app follows the table for as long as it can. When it
+loses it, it stops scoring and says **Lost the table**. Once the phone has
+been still for about a second, the app looks for the table by itself, with no
+tap: it says **Found the table again** and scoring carries on. If it followed
+the table all the way, it simply takes up the new view. If it can't find the
+table from where the phone stands, it tries again a few seconds later, then
+less often. After two misses it says so: stand the phone higher, with all of
+the table in view, or tap the table in setup. Moving the phone starts it
+looking again.
+
+To find the table without a tap, the app looks for the biggest patches of the
+colour you scanned, split up by the white lines, and starts the same fit a tap
+starts from the middle of each. It keeps whichever fits the table's lines
+best. It does this on a picture twice as wide as usual, because from a phone
+stood back and low the lines are thin. That takes about half a second on a
+laptop, so expect one to two seconds on a phone.
+
+Finding the table again was tried in the simulation on 191 pairs of views.
+Each time the table was first found by a tap from where someone holding the
+phone might stand: 0.3–1.2 m back from the table, 0.5–0.9 m above it, up to
+0.8 m either side of the net. Then the phone was stood 1.4–3 m back (0.5–1.4 m
+with the 0.5× lens), up to 0.4 m either side of the net, at one of these
+heights. Each pair had one of the three table colours and one of three floors,
+with a room round the table, and players in half of them:
+
+| Stood above the table top | Found | Outline within 3 pixels | In the wrong place |
+| --- | --- | --- | --- |
+| 0.9–1.3 m | 35 of 35 | 35 | 0 |
+| 0.35–0.9 m | 94 of 96 | 93 | 1 |
+| 0.12–0.35 m | 26 of 60 | 22 | 4 |
+
+"Within 3 pixels" means the outline was less than 3 pixels off on average and
+the net less than 5, in the 480-pixel-wide picture, the same test as for a
+tap. A miss isn't the end: the app keeps trying while the phone lies still.
+
+In full simulated matches, the table was found by a tap with the phone in
+the hand, 0.5–1.8 m from the table. Ten seconds in, the phone was carried for
+3 seconds and stood 0.8–2.4 m back and 0.45–0.9 m above the table top. There
+were six spots, each on all three table colours, with players, a room round
+the table and a grainy picture: 18 matches of 200 seconds at 60 fps. In 15 of
+them the app lost the table on the way and found it again within 2 seconds of
+the phone coming to rest, most of them in 1 (plus the finder's own time, which
+the simulation doesn't count). Nowhere on the visible table was the new
+outline more than 2 pixels off in 14 of those, or 5 pixels in the other. In
+the other 3 matches it followed the table all the way and took up the new
+view. Of the 351 points played after the phone was put down, 330 went to the
+right player. With the phone stood at the same spots from the start, and the
+table tapped there, 355 of 375 did: putting the phone down after scanning
+costs next to nothing.
 
 ### When the whole table doesn't fit
 
@@ -354,10 +418,13 @@ don't need to see them:
   half as far back. The table sits somewhere else in the new picture, so
   changing the lens clears it: tap the table again. **Undo** brings back the
   lens and the table you had.
-- **Tap the table top as usual.** If its ends run off the picture, the app
-  works out where they are from the edges it can see and opens **Adjust**.
-  The picture shrinks, with a dark border round it for what the camera can't
-  see. The ends are an estimate, so check the dashed net line. If it isn't on
+- **Tap the table top as usual.** The app looks for the table's white
+  edges, its centre line and the net, and fits a whole table to the ones it
+  can see. So it places the ends even when they're off the picture, and
+  says so. Check that the dashed net line sits on the real net.
+- **If the lines are too faint to go on**, the app falls back to the
+  table's colour and opens **Adjust**. The picture shrinks, with a dark
+  border round it for what the camera can't see. If the net line isn't on
   the real net, slide the **net handle** (the tab on that line) along until
   it is. That moves only the corners that are off the picture.
 - **Or place the corners yourself.** In **Tap the 4 corners** and in
@@ -373,6 +440,16 @@ The near edge of the table has to be in the picture. Without it the app
 can't work out where the table is, and it says so. Tilt the phone down until
 the near edge shows.
 
+Finding the table was tried on 120 views drawn by the simulation, from
+where someone holding the phone might stand: 0.3–1.6 m back from the table,
+0.55–0.95 m above it, up to half a metre either side of the net, either
+lens, on the three table colours and three floors, players in half of them.
+It found the table in 109. In 100 of them the table's outline was less than
+3 pixels off on average and the net less than 5. Most of the other 9 were a
+few pixels further off; in the other 11 it said it couldn't find the table.
+The finder it replaced placed 26 of the 120 that well. It takes about a
+quarter of a second on a laptop, so expect up to a second on a phone.
+
 In the simulation, closer cameras scored about as well. Each cell is 3
 matches of 150 seconds, one on each table colour:
 
@@ -386,39 +463,64 @@ The pixels are in the 480-pixel-wide picture the app works on. The shot map
 and spin estimate weren't checked at these distances; both lean on the
 corners, so expect them to be rougher.
 
-### When the phone can't stay put
+### Holding the phone
 
-You don't need to hold the phone still while you set up, or put it back
-exactly where it was:
+No room for a stand? You can hold the phone through the whole match,
+standing beside the table:
 
-- **The picture pauses when you touch it.** In setup, the moment you touch
-  the picture it holds still, with a **Picture paused** tag. Place or drag
-  the corners on the paused picture while the phone wobbles in your hand. It
-  stays paused through **Tap the 4 corners** and **Adjust** until you finish
-  or press **Done**; a single drag from the setup panel lets go with your
-  finger.
-- **Then the outline finds the table again.** Back on the live picture, the
-  app matches the table's edges and lines against the paused picture and
-  moves the outline to where the table now is. So you can set the corners
-  with the phone in your hand, then put it on its stand.
-- **A knock during play is followed too.** If the phone moves, the outline
-  moves with the table. A rally under way when it happens isn't scored, and
-  the app says so; add that point by hand.
-- **If the table can't be found** (the phone fell over, or points away), the
-  app stops scoring, the outline turns dashed, and it says **Lost the
-  table**. Point the phone back at the table and scoring carries on, or tap
-  the table in setup to find it again.
+- **Set up as usual.** Hold the phone sideways, in line with the net, and
+  tap the table top. The moment you touch the picture it holds still, with
+  a **Picture paused** tag, so you can tap and drag while the phone wobbles.
+  It stays paused through **Tap the 4 corners** and **Adjust** until you
+  finish or press **Done**; a single drag from the setup panel lets go with
+  your finger.
+- **The outline follows the table in every picture.** The app matches the
+  table's edges and lines against the picture the corners were set on, every
+  frame, and moves the outline with the table.
+- **The ball tracker sees a still table.** Each picture is drawn back the
+  way the phone saw it at setup before the tracker looks at it, so the
+  table, its lines and the net stay put while your hand moves. Rallies carry
+  on through the wobble.
+- **If the table can't be found** (the phone points away, or something
+  covers the lens), the app stops scoring, the outline turns dashed, and it
+  says **Lost the table**. Point the phone back at the table and scoring
+  carries on. Or stand the phone facing the table and leave it: once it is
+  still, the app finds the table again by itself (see
+  [Scan, then stand the phone](#scan-then-stand-the-phone)). Or tap the table
+  in setup.
 - **It remembers.** The picture the corners were set on is kept with the
   table, so after restarting the app it finds the table again even if the
-  phone stands a little differently.
+  phone is held a little differently.
 
-It follows the table top only. The net stands above the table, so when the
-phone moves sideways it shifts against the table top; the match leans on it
-lightly, and on the table's ends and lines more.
+For the steadiest picture, hold the phone in both hands with your elbows
+against your sides, and stay where you set up. Turning and tipping the phone
+does no harm. Moving it sideways does a little: the net stands above the
+table, so it shifts against the table top, and it can pull the outline
+up to about a pixel for every 2 centimetres the phone moves. If you move to a new spot,
+tap the table again. Close to the table, the 0.5× lens keeps more of it in
+view as your hand moves.
 
-In the simulation, the phone was turned, tipped and moved by up to 9° and
-15 cm between setting the corners and matching. The pixels are in the
-480-pixel-wide picture:
+In the simulation, a phone held in the hand scored about as well as one on
+a stand. The steady hand turns by a degree or two and drifts a centimetre
+or two, with a quick re-aim every 10 to 20 seconds; the shakier one does
+twice that. Each cell is 3 matches of 200 seconds at 60 fps, one on each
+table colour, with players, a room round the table and a grainy picture,
+the table found by tapping it:
+
+| Phone | 1× lens, 1.8 m back | 0.5× lens, 0.8 m back |
+| --- | --- | --- |
+| On a stand | 62 of 64 | 58 of 60 |
+| In a steady hand | 65 of 65 | 60 of 62 |
+| In a shakier hand | 62 of 63 | 58 of 63 |
+
+Points given to the right player. The outline kept to the table within
+about half a pixel half the time (three quarters, in the shakier hand), and
+within about a pixel nine times in ten, in the 480-pixel-wide picture.
+
+When the phone is knocked or moved a long way at once, the app searches for
+the table across the picture. In the simulation, the phone was turned,
+tipped and moved by up to 9° and 15 cm between setting the corners and
+matching. The pixels are in the 480-pixel-wide picture:
 
 | Conditions | Found again | Typical error | Worst error |
 | --- | --- | --- | --- |
@@ -428,9 +530,7 @@ In the simulation, the phone was turned, tipped and moved by up to 9° and
 None was put in the wrong place. The misses were the biggest moves, and,
 with players standing in front of the table's ends, a few moves the app
 couldn't confirm. In the app a miss leaves the outline where it was and the
-app keeps looking. In the demo, with the camera knocked twice during a match
-(up to 5° and 8 cm), the outline kept to the table as well as before the
-knocks, and all 13 points in that match went to the right player.
+app keeps looking.
 
 ## How well it scores
 
@@ -448,6 +548,7 @@ and what hurts, not as a promise.
 | Players, and the blur of a 1/60 s shutter | 175 of 185 (95%) |
 | Dim room, 60 fps | 200 of 243 (82%) |
 | Dim room, 30 fps | 124 of 187 (66%) |
+| Phone held in the hand, players, 60 fps | 245 of 253 (97%) |
 
 "Dim room" piles on everything at once: a 1/60 s shutter (1/30 s at 30 fps),
 players, glare from ceiling lights, a grainy picture, flickering light,
@@ -515,11 +616,16 @@ npm test
 
 This runs the unit tests in Node: scoring rules, the referee (with the
 missed-bounce rules), the table's corners from its outline (and its hidden
-ends from the edges that can be seen), the table lock (finding a drawn table
-again after the view turns, shifts or tips), the replay
-buffer and clip timing, rally records and rally length, bat hit detection,
-and the spin estimate (the camera model, ball flight and bounce, and fits of
-made-up shots with known spin).
+ends from the edges that can be seen), finding the table from a tap on
+tables drawn from where someone holding the phone might stand, the table
+lock (finding a drawn table again after the view turns, shifts or tips),
+finding the table again with no tap after the phone is stood somewhere else,
+telling a phone lying still from one being carried, following the table
+from picture to picture and steadying the picture, the
+tracker's rules for net crossings, bat hits and specks along the table's
+lines, the replay buffer and clip timing, rally records and rally length,
+bat hit detection, and the spin estimate (the camera model, ball flight and
+bounce, and fits of made-up shots with known spin).
 
 To check the whole camera pipeline on the simulated table, open the app in a
 browser and run this in the developer console:
@@ -586,6 +692,26 @@ also sets its height above the table top (the usual is 0.95 m), and a third
 number moves it that far along the table from the net, in metres. In
 `runSim`, the same is `look: { camera: { back: 1.2 } }`.
 
+To try a phone held in the hand, add `demoHand=1` (or 2 for a shakier hand).
+`demoLens=0.5` gives the demo camera the 0.5× lens, and `demoRoom=1` draws a
+room round the table (walls, a door, a floor), which makes finding the table
+harder. For example `?demoCam=0.8,0.65,0.05&demoLens=0.5&demoHand=1&demoRoom=1`
+stands close beside the table with the 0.5× lens, holding the phone. In
+`runSim`, the same is `look: { camera: { back: 0.8, height: 0.65, side: 0.05,
+f: 490 }, hand: 1, room: true }` with `finder: true`, which finds the table
+the way a tap does.
+
+To try scanning the table with the phone in your hand and then standing it
+beside the table, add `demoPlace=` with where it is put down:
+`demoPlace=2,0.6,-0.1,12` picks the phone up 12 seconds into the demo and,
+2.5 seconds later, stands it 2 m back, 0.6 m above the table top and 0.1 m
+along from the net. For example
+`?demoCam=0.9,0.75,0.5&demoHand=1&demoRoom=1&demoPlace=2,0.6,-0.1,14`. In
+`runSim`, the same is `look: { place: { at: 14, carry: 2.5, camera: { back:
+2, height: 0.6, side: -0.1 } } }` with `finder: true`. The result's `place`
+says when the table was lost and found again, and how the points after that
+went.
+
 To check the replay screen without a table, start the demo, then run this in
 the console. It records one simulated point faster than real time and opens
 its replay:
@@ -647,9 +773,32 @@ When the phone moves:
   camera to stay put, as if there were no lock.
 - **A very big move** (more than a fifth of the picture) may not be found.
   Point the phone back at the table, or tap the table in setup.
-- **After a big sideways move, check the net line.** The table top is
-  followed exactly, but a slightly wrong outline is possible when little of
-  the table's ends is in view.
+- **Moving sideways shifts the outline a little.** The net stands above the
+  table, so it moves against the table top, and the outline follows it a
+  little: up to about a pixel for every 2 centimetres. If you move to a new
+  spot, tap the table again.
+- **Stood too low, it may not find the table again.** From less than about
+  35 cm above the table top, the lines are thin and squashed together. In the
+  simulation it found the table in fewer than half of those views. Stand the
+  phone higher, or tap the table in setup.
+- **Finding it again without a tap goes by the table's colour.** It looks for
+  the colour you scanned, so a big floor or wall of the same colour can lead
+  it astray. It checks the white lines too, so then it mostly finds nothing
+  rather than the wrong thing. Changing the light a lot after the scan can
+  make the colour look too different to find.
+- **Stand the phone on the side of the table you scanned from.** The players
+  are set as the camera's left and right. From the other side of the table
+  they swap, and points go to the wrong player.
+- **It's only been tried in the simulation.** A real phone's picture also
+  bends a little toward its edges and is read out line by line while it
+  moves, which the simulation doesn't draw. Expect a real hand to do somewhat
+  worse than the numbers above.
+
+From very close and low, with the 0.5× lens:
+
+- **A long ball that bounces on the floor just past the end** can look like
+  a bounce on the end of the table, so the app can give that point to the
+  wrong player. Fix it by hand.
 
 Most wrong calls come from bounces the camera missed. These make that more
 likely:
@@ -677,7 +826,10 @@ likely:
 | `js/shotmap.js` | Draws the top-down table and the shot maps |
 | `js/spin.js` | Spin estimate: the camera from the table corners, ball flight and bounce, fitting each shot |
 | `js/geometry.js` | Maps between camera pixels and the table surface; works out the camera, and the corners it can't see, from the table's edges |
+| `js/tablefind.js` | Finds the table from a tap: fits a whole table (edges, centre line, net) to the white lines in the picture, so ends off the picture are placed too. Also finds it again with no tap, from the table's colour |
+| `js/find-worker.js` | Runs the table finder off the main thread, so the camera keeps going while it works |
 | `js/lock.js` | The table lock: finds the table again in each new picture, so the outline follows a phone that moves |
+| `js/steady.js` | Follows the table in every picture and draws each picture back the way the phone saw it at setup, for a phone held in the hand. Also tells when the phone has been put down and lies still |
 | `js/demo.js` | The simulated table for demo mode |
 | `js/replay.js` | Keeps recent frames and ball positions, cuts each point's clip |
 | `js/replay-worker.js` | Turns frames into JPEGs off the main thread |
@@ -686,6 +838,7 @@ likely:
 | `js/app.js` | Screens, camera, calibration, scoreboard, voice |
 | `sw.js`, `manifest.webmanifest` | Offline use and home screen install |
 | `tests/*.test.mjs` | Unit tests, run by `npm test` |
+| `tests/scene.js` | Draws a table, net and floor from any camera, for the unit tests |
 | `tests/simulate.js` | Plays a simulated match through the real tracker and referee |
 | `tests/sim-batch.js`, `tests/sim-worker.js` | Many simulated matches at once in the browser |
 | `tests/run-node.mjs` | Many simulated matches at once in Node |
