@@ -807,6 +807,28 @@ export class DemoTable {
     top.forEach(([u, v], i) => (i ? c.lineTo(u, v) : c.moveTo(u, v)));
     c.closePath();
     c.clip();
+    // Seen at a shallow angle, any painted top mirrors the room a little,
+    // and more the flatter it's seen (Schlick's Fresnel, times how glossy
+    // it is): from a phone stood low beside the table the top looks
+    // lighter and greyer than from above, its far side most.
+    if (this.room.sheen > 0) {
+      const xc = Math.min(TL, Math.max(0, C[0]));
+      const a = P([xc, 0, 0]), b = P([xc, TW, 0]);
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (len > 1 && a[2] > 0.05 && b[2] > 0.05) {
+        const n = parseInt(this.room.wall.slice(1), 16);
+        const rgb = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => Math.min(255, Math.round(v * 1.1))).join(',');
+        const g = c.createLinearGradient(a[0], a[1], b[0], b[1]);
+        for (let j = 0; j <= 10; j++) {
+          const y = (TW * j) / 10, q = P([xc, y, 0]);
+          const cos = C[2] / Math.hypot(xc - C[0], y - C[1], C[2]);
+          const F = 0.04 + 0.96 * (1 - cos) ** 5;
+          g.addColorStop(Math.min(1, Math.hypot(q[0] - a[0], q[1] - a[1]) / len), `rgba(${rgb},${(this.room.sheen * F).toFixed(3)})`);
+        }
+        c.fillStyle = g;
+        c.fillRect(0, 0, 1280, 720);
+      }
+    }
     const k = C[2] / (C[2] + CEIL);
     for (const lamp of this.room.lamps) {
       for (let j = 0; j <= 8; j++) {
@@ -986,6 +1008,7 @@ function makeRoom(opt) {
       { x0: TL / 2 - 0.6 + rand(-0.8, 0.8), x1: TL / 2 + 0.6 + rand(-0.8, 0.8), y: TW + rand(0.8, 1.6) },
     ],
     shine: o.shine ?? rand(0.25, 0.55), // how glossy the top is
+    sheen: o.sheen ?? 0, // how much it mirrors the room when seen flat (0 to 1)
     spread: rand(0.06, 0.12), // how wide the shine (m)
     vignette: rand(0.2, 0.4),
   };

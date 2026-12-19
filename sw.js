@@ -1,5 +1,5 @@
 // Offline support: keep the app's files on the phone.
-const VERSION = 'rallycam-v14';
+const VERSION = 'rallycam-v15'; // and VERSION in js/app.js
 const FONTS = 'rallycam-fonts-v1';
 const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
 const FILES = [

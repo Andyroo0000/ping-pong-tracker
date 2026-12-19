@@ -13,6 +13,10 @@ import { frameMove } from './lock.js';
 import { Follow, steadyROI, Stillness } from './steady.js';
 import { findTable, findTableAgain } from './tablefind.js';
 
+// Which version this is (sw.js keeps the same number in its cache's name).
+// Shown at the foot of the start screen.
+const VERSION = 15;
+
 const $ = (s) => document.querySelector(s);
 const store = {
   get(k, d) {
@@ -69,7 +73,7 @@ const S = {
   // one is let go.
   // When the reference picture was taken, and when the phone was last seen
   // moving (see settle).
-  looking: false, lookedAt: -Infinity, lookWait: 0, lookFails: 0, refGen: 0, refAt: 0, movedAt: -Infinity,
+  looking: false, lookedAt: -Infinity, lookWait: 0, lookFails: 0, refGen: 0, refAt: 0, movedAt: -Infinity, lostAt: 0,
   // The table was found, but the picture changed since (the phone turned,
   // or another lens): it's looked for by its colour in the new picture.
   findAnew: false,
@@ -394,6 +398,7 @@ function leaveStage() {
   $('#setup').hidden = false;
   releaseAwake();
   renderForm();
+  if (S.updateReady) location.reload();
 }
 $('#btnExit').onclick = leaveStage;
 
@@ -594,7 +599,14 @@ function runLock(t) {
   // No reference yet (a table set before there was a lock): the table is
   // where its corners say in this picture.
   if (!S.refImg) return setRef(img);
-  if (!lock.ref) return; // too little to match on: the camera is taken to stay put
+  if (!lock.ref) {
+    // Too little to match on: the camera is taken to stay put. But if it
+    // was seen moving since, and now lies still (not in a rally), it may
+    // have been stood somewhere else: the table is looked for there.
+    if (S.lockOk && still >= STILL_FOR && S.movedAt > S.refAt + 1 && referee.state !== 'live') lostTable();
+    if (!S.lockOk) lookAgain(t, img, still);
+    return;
+  }
   S.frameImg = img;
   const st = follow.step(img, { search: S.lockSearch });
   S.lockSearch = false;
@@ -622,6 +634,7 @@ function lookAnew() {
   S.findAnew = true;
   S.lookFails = 0;
   S.lookWait = 0;
+  S.lostAt = now();
   if (!S.calibrating) referee.pause();
   renderStatus();
   if (S.calibrating) renderCalib();
@@ -631,6 +644,7 @@ function lostTable() {
   S.lockOk = false;
   S.lookFails = 0;
   S.lookWait = 0;
+  S.lostAt = now();
   if (!S.calibrating) {
     referee.pause();
     toast('Lost the table. Stand the phone facing it and it will find it again.', 4000);
@@ -664,20 +678,28 @@ function settle(t, img, still, st) {
 // somewhere new, from where the table looks too different to follow. Look
 // for it there by its colour (tablefind.js) on a bigger picture than the
 // tracker's, off the page; and again every so often while it isn't found.
+// If the phone never seems to lie still (something keeps moving in front
+// of it), it looks anyway, every few seconds, once the table has been lost
+// a while.
 function lookAgain(t, img, still) {
-  if (S.looking || still < STILL_FOR || !calib?.table || S.still || t - S.lookedAt < S.lookWait) return;
+  if (S.looking || !calib?.table || S.still) return;
+  const quiet = still >= STILL_FOR;
+  if (!quiet && t - S.lostAt < 8) return;
+  if (t - S.lookedAt < (quiet ? S.lookWait : Math.max(5, S.lookWait))) return;
   S.looking = true;
   S.lookedAt = t;
   const gen = S.refGen;
   const big = grabBig();
+  const seen = new ImageData(new Uint8ClampedArray(big.data), big.width, big.height); // its data goes to the finder
   const k = S.procW / big.width;
   renderStatus();
   if (S.calibrating) renderCalib();
-  const f0 = (calib.f ?? lensF()) * big.width;
+  const f0 = (calib.f ?? lensF()) * Math.max(big.width, big.height);
   finder.run({ kind: 'again', width: big.width, height: big.height, data: big.data, rgb: calib.table, f0 }).then((res) => {
     S.looking = false;
     // Found, or set by hand, meanwhile.
     if (gen !== S.refGen || (calib?.corners ? S.lockOk : !S.findAnew)) return;
+    S.lastLook = { img: seen, res, f0 };
     if (!res || res.fail) {
       S.lookFails++;
       S.lookWait = Math.min(30, 3 * 2 ** (S.lookFails - 1)); // 3, 6, 12, 24, 30 s
@@ -697,7 +719,7 @@ function tableFoundAgain(corners, img, { f, cut }) {
   const old = refCornersPx();
   const M = old && solveHomography(K.map((q) => old[q]), K.map((q) => corners[q]));
   if (M) rebase(M);
-  calib = { ...calib, corners: toUnit(corners), cornersBy: cut ? 'estimate' : 'tap', f: f / S.procW };
+  calib = { ...calib, corners: toUnit(corners), cornersBy: cut ? 'estimate' : 'tap', f: f / longSide() };
   setRef(img);
   saveCalib();
   foundTable();
@@ -759,7 +781,7 @@ const finder = {
     }
     return new Promise((resolve) => setTimeout(() => {
       const img = { width: msg.width, height: msg.height, data: msg.data };
-      resolve(msg.kind === 'again' ? findTableAgain(img, msg.rgb, { f0: msg.f0 }) : findTable(img, msg.tap, { f0: msg.f0 }));
+      resolve(msg.kind === 'again' ? findTableAgain(img, msg.rgb, { f0: msg.f0 }) : findTable(img, msg.tap, { f0: msg.f0, rgb: msg.rgb }));
     }, 30));
   },
 };
@@ -777,7 +799,11 @@ function setRef(img) {
 // After the corners change: match on the table where they now are.
 function updateRef() {
   const c = refCornersPx();
-  if (c) S.findAnew = false; // there's a table again
+  if (c) { // there's a table again
+    S.findAnew = false;
+    S.lookFails = 0;
+    S.lastLook = null;
+  }
   if (!c || !S.refImg) return;
   follow.setReference(S.refImg, c, S.lockH); // false if too little to match on: the camera is taken to stay put
   S.refGen++;
@@ -1544,7 +1570,7 @@ function renderStatus() {
 // What's said while the table can't be found.
 function lostText() {
   if (S.looking) return 'Looking for the table\u2026';
-  if (S.lookFails >= 2) return 'Can\u2019t find the table from here. Stand the phone higher, with all of the table in view';
+  if (S.lookFails >= 2) return 'Can\u2019t find the table from here. Stand the phone higher, with all of the table in view, or open setup and tap the table';
   return 'Lost the table. Stand the phone facing it and it will find it again';
 }
 
@@ -1888,6 +1914,7 @@ function renderCalib() {
             : 'Found. For accurate landing spots on the shot map, tap the 4 corners instead.';
   $('#btnAdjust').hidden = !hasTable;
   $('#btnTableUndo').disabled = !tableHistory.length;
+  $('#btnShareView').hidden = S.source !== 'camera' || !(S.findAnew || !S.lockOk || S.lookFails > 0 || S.lastLook?.res?.fail);
   renderLenses();
   for (const b of document.querySelectorAll('[data-ball]')) {
     const k = b.dataset.ball;
@@ -1939,7 +1966,7 @@ const tableState = () => ({
   corners: calib?.corners ? { ...calib.corners } : null,
   cornersBy: calib?.cornersBy ?? null,
   table: calib?.table ?? null,
-  f: calib?.f ?? null, // the lens's focal length as a share of the picture's width, if a table was found with it
+  f: calib?.f ?? null, // the lens's focal length as a share of the picture's longer side, if a table was found with it
   lens: S.lens ?? calib?.lens ?? null, // the lens in use (a table found before lenses were kept has none)
 });
 // Call before changing the table, so the change can be undone.
@@ -2010,7 +2037,10 @@ async function findLenses() {
 
 // The lens's focal length as a share of the picture's width: how wide it
 // sees, for working out where a table's hidden ends are.
+// A lens's focal length as a share of the picture's longer side, which
+// stays the same when the phone is turned upright.
 const lensF = () => S.lenses.find((l) => l.key === S.lens)?.f ?? 0.75;
+const longSide = () => Math.max(S.procW, S.procH);
 
 function renderLenses() {
   const row = $('#lensRow');
@@ -2136,6 +2166,45 @@ function endAdjust() {
   hideBar();
 }
 $('#btnAdjust').onclick = () => startAdjust();
+$('#btnShareView').onclick = () => shareView();
+
+// A picture of what the camera sees (the one the table was last looked for
+// in, if it wasn't found there), with what the app made of it written
+// underneath, to send to someone helping with a table it can't find. The
+// picture itself is left as the camera gave it, so the finder can be tried
+// on it again.
+async function shareView() {
+  const look = S.lastLook;
+  const img = look?.img ?? grabBig();
+  const strip = 54;
+  const c = document.createElement('canvas');
+  c.width = img.width;
+  c.height = img.height + strip;
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff';
+  g.fillRect(0, img.height, c.width, strip);
+  g.putImageData(img, 0, 0);
+  const res = look?.res;
+  const lines = [
+    `RallyCam ${VERSION}  ${new Date().toISOString()}  video ${S.vw}x${S.vh}  lens ${S.lens ?? '-'}  ${navigator.userAgent.match(/\(([^)]+)\)/)?.[1] ?? ''}`,
+    `table ${calib?.table?.join(',') ?? '-'}  f ${calib?.f?.toFixed(3) ?? '-'}  f0 ${look?.f0?.toFixed(0) ?? '-'}  ${!look ? 'not looked yet' : !res ? 'finder failed' : res.fail ? `not found: ${res.fail}` : 'found'}  seeds ${res?.seeds?.map((p) => p.map(Math.round).join(',')).join(' ') || '-'}  fails ${S.lookFails}`,
+  ];
+  g.fillStyle = '#000';
+  g.font = '15px sans-serif';
+  lines.forEach((l, i) => g.fillText(l, 8, img.height + 21 + i * 22));
+  const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+  if (!blob) return toast('Could not make the picture.');
+  const file = new File([blob], `rallycam-view-${Date.now()}.png`, { type: 'image/png' });
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: 'RallyCam view' }); } catch {}
+    return;
+  }
+  const a = document.createElement('a'); // no share sheet: save it instead
+  a.href = URL.createObjectURL(file);
+  a.download = file.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
 
 function showBar() {
   showLoupe(null);
@@ -2367,9 +2436,13 @@ overlay.addEventListener('pointerdown', (e) => {
 // nothing, on a bigger copy of the paused picture, where the lines of a
 // table further off show better.
 async function findByTap(frame, px, py) {
-  const f0 = lensF() * S.procW;
+  const f0 = lensF() * longSide();
   const big = S.still?.canvas;
-  const first = await finder.run({ kind: 'tap', width: frame.width, height: frame.height, data: new Uint8ClampedArray(frame.data), tap: [px, py], f0 });
+  // Looking for the same table again (it was lost, or the picture
+  // changed): its colour as found before counts too, as from where the
+  // phone is now it can look paler.
+  const rgb = calib?.table && (S.findAnew || !S.lockOk) ? calib.table : null;
+  const first = await finder.run({ kind: 'tap', width: frame.width, height: frame.height, data: new Uint8ClampedArray(frame.data), tap: [px, py], f0, rgb });
   if ((first && !first.fail) || !big || big.width < 1.5 * S.procW) return first;
   const w = Math.min(960, big.width), h = Math.round((w * big.height) / big.width), k = w / S.procW;
   const c = document.createElement('canvas');
@@ -2378,7 +2451,7 @@ async function findByTap(frame, px, py) {
   const g = c.getContext('2d', { willReadFrequently: true });
   g.drawImage(big, 0, 0, w, h);
   const img = g.getImageData(0, 0, w, h);
-  const res = await finder.run({ kind: 'tap', width: w, height: h, data: img.data, tap: [px * k, py * k], f0: f0 * k });
+  const res = await finder.run({ kind: 'tap', width: w, height: h, data: img.data, tap: [px * k, py * k], f0: f0 * k, rgb });
   if (!res || res.fail) return first;
   return { ...res, corners: Object.fromEntries(Object.entries(res.corners).map(([q, [x, y]]) => [q, [x / k, y / k]])), f: res.f / k };
 }
@@ -2386,10 +2459,10 @@ async function findByTap(frame, px, py) {
 // The table from a tap, found (or not) by its lines: else by its colour,
 // as before, and failing that a rough box to drag into place.
 function tableFromTap(frame, px, py, lines) {
-  const f0 = lensF() * S.procW;
+  const f0 = lensF() * longSide();
   let res = null;
   if (lines && !lines.fail) {
-    res = { corners: lines.corners, color: lines.rgb, cut: !Object.values(lines.seen).every(Boolean), byLines: true, f: lines.f / S.procW };
+    res = { corners: lines.corners, color: lines.rgb, cut: !Object.values(lines.seen).every(Boolean), byLines: true, f: lines.f / longSide() };
   } else {
     const fill = detectTable(frame, px, py, { f0 });
     if (fill) res = fill;
@@ -2518,7 +2591,7 @@ async function calibrateDemo() {
   // The table's colour and the lens, as a tap would find them: for finding
   // the table again if the camera moves (look.place, demoPlace).
   const rgb = byLines ? lines.rgb : res?.color;
-  const f = byLines && corners !== truth ? lines.f / S.procW : d.f / 1280;
+  const f = byLines && corners !== truth ? lines.f / longSide() : d.f / 1280;
   calib = { corners, ball: d.theme.ball, ballKind: 'demo', table: rgb ? rgb.map(Math.round) : null, f };
   setRef(frame);
   configureTracker();
@@ -2597,13 +2670,30 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && !$('#stage').hidden) keepAwake();
 });
 
+$('#version').textContent = `Version ${VERSION}.`;
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  // A new version is looked for whenever the app is opened or comes back
+  // to the front (a phone often keeps it open in the background for days),
+  // and it loads straight away on the start screen, or once back there
+  // after a match.
+  const had = !!navigator.serviceWorker.controller; // none: the first visit, already the newest
   navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!had) return;
+    if ($('#stage').hidden) location.reload();
+    else if (!S.updateReady) {
+      S.updateReady = true;
+      toast('A new version is ready. It loads when you go back to the start screen.', 5000);
+    }
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') navigator.serviceWorker.getRegistration().then((r) => r?.update()).catch(() => {});
+  });
 }
 
 renderForm();
 window.__ppc = {
-  S, referee, tracker, settings, renderHud, award, replays, player, lock, follow,
+  S, referee, tracker, settings, renderHud, award, replays, player, lock, follow, shareView,
   showReplay(clip, meta) { S.replayPending = null; S.replay = { clip, meta }; openReplay(); },
   get calib() { return calib; },
 };

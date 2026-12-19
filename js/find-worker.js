@@ -7,7 +7,7 @@ self.onmessage = (e) => {
   const img = { width, height, data: new Uint8ClampedArray(data) };
   let res;
   try {
-    res = kind === 'again' ? findTableAgain(img, rgb, { f0 }) : findTable(img, tap, { f0 });
+    res = kind === 'again' ? findTableAgain(img, rgb, { f0 }) : findTable(img, tap, { f0, rgb });
   } catch (err) {
     res = { fail: 'error', error: String((err && err.message) || err) };
   }

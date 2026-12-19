@@ -371,41 +371,68 @@ To find the table without a tap, the app looks for the biggest patches of the
 colour you scanned, split up by the white lines, and starts the same fit a tap
 starts from the middle of each. It keeps whichever fits the table's lines
 best. It does this on a picture twice as wide as usual, because from a phone
-stood back and low the lines are thin. That takes about half a second on a
-laptop, so expect one to two seconds on a phone.
+stood back and low the lines are thin: the table's long edges can be a single
+pixel thick, and the app finds lines that thin. Seen that flat, a real table
+top also mirrors the room a little, like a dull mirror. It looks lighter and
+greyer than it did from where you scanned it, its far side most, so a paler,
+greyer shade of the scanned colour counts as the table too. Finding it takes
+about half a second on a laptop, so expect one to two seconds on a phone. It
+runs alongside the camera, so the picture keeps going meanwhile.
 
-Finding the table again was tried in the simulation on 191 pairs of views.
+If the phone never seems to lie still (someone keeps walking past it), the app
+looks anyway, every few seconds, once the table has been lost for a while. It
+works the same with the phone stood upright, though sideways shows more of the
+table.
+
+**If it still can't find the table:**
+
+- **Check the version** at the foot of the start screen. The app loads a new
+  version by itself when it's opened, but one left open in the background can
+  keep running an old one until it's closed and opened again.
+- **Tap the table yourself.** Open setup and tap the table top, with the phone
+  where it stands. The picture holds still while you touch it.
+- **Share this view.** While the table is lost, setup has a **Share this view**
+  button. It makes a picture of what the camera sees, with what the app made of
+  it written underneath, to send to whoever is helping you.
+
+Finding the table again was tried in the simulation on 303 pairs of views.
 Each time the table was first found by a tap from where someone holding the
 phone might stand: 0.3–1.2 m back from the table, 0.5–0.9 m above it, up to
 0.8 m either side of the net. Then the phone was stood 1.4–3 m back (0.5–1.4 m
 with the 0.5× lens), up to 0.4 m either side of the net, at one of these
 heights. Each pair had one of the three table colours and one of three floors,
-with a room round the table, and players in half of them:
+a room round the table, players in half of them, and a top somewhere between
+fairly matt and fairly glossy, mirroring the room when seen flat:
 
 | Stood above the table top | Found | Outline within 3 pixels | In the wrong place |
 | --- | --- | --- | --- |
-| 0.9–1.3 m | 35 of 35 | 35 | 0 |
-| 0.35–0.9 m | 94 of 96 | 93 | 1 |
-| 0.12–0.35 m | 26 of 60 | 22 | 4 |
+| 0.9–1.3 m | 98 of 101 | 98 | 0 |
+| 0.35–0.9 m | 101 of 101 | 98 | 3 |
+| 0.2–0.35 m | 92 of 101 | 91 | 1 |
 
 "Within 3 pixels" means the outline was less than 3 pixels off on average and
 the net less than 5, in the 480-pixel-wide picture, the same test as for a
 tap. A miss isn't the end: the app keeps trying while the phone lies still.
+Before the app allowed for the paler top and the thinner lines, it found the
+table well in 79 of 98 views stood 0.35–0.9 m up with a fairly glossy top, and
+in 22 of 60 stood 0.12–0.35 m up even with a matt one.
 
 In full simulated matches, the table was found by a tap with the phone in
 the hand, 0.5–1.8 m from the table. Ten seconds in, the phone was carried for
 3 seconds and stood 0.8–2.4 m back and 0.45–0.9 m above the table top. There
 were six spots, each on all three table colours, with players, a room round
-the table and a grainy picture: 18 matches of 200 seconds at 60 fps. In 15 of
-them the app lost the table on the way and found it again within 2 seconds of
-the phone coming to rest, most of them in 1 (plus the finder's own time, which
-the simulation doesn't count). Nowhere on the visible table was the new
-outline more than 2 pixels off in 14 of those, or 5 pixels in the other. In
-the other 3 matches it followed the table all the way and took up the new
-view. Of the 351 points played after the phone was put down, 330 went to the
-right player. With the phone stood at the same spots from the start, and the
-table tapped there, 355 of 375 did: putting the phone down after scanning
-costs next to nothing.
+the table, a fairly glossy top and a grainy picture: 18 matches of 200 seconds
+at 60 fps. In 15 of them the app lost the table on the way and found it again
+about a second after the phone came to rest (plus the finder's own time, which
+the simulation doesn't count), the outline nowhere more than 1.3 pixels off.
+In 2 it followed the table all the way and took up the new view. In the other
+one the scan itself had gone wrong (on a grey table, the tap put the outline
+well off the table), so the colour it looked for afterwards was the wrong one,
+and it never found the table. In the app you'd see the wrong outline before
+putting the phone down. Of the 334 points played after the phone was put down
+in the other 17, 313 went to the right player. With the phone stood at the same
+spots from the start and the table tapped there, on a matt top, 355 of 375 did:
+putting the phone down after scanning costs next to nothing.
 
 ### When the whole table doesn't fit
 
@@ -444,11 +471,11 @@ Finding the table was tried on 120 views drawn by the simulation, from
 where someone holding the phone might stand: 0.3–1.6 m back from the table,
 0.55–0.95 m above it, up to half a metre either side of the net, either
 lens, on the three table colours and three floors, players in half of them.
-It found the table in 109. In 100 of them the table's outline was less than
-3 pixels off on average and the net less than 5. Most of the other 9 were a
-few pixels further off; in the other 11 it said it couldn't find the table.
-The finder it replaced placed 26 of the 120 that well. It takes about a
-quarter of a second on a laptop, so expect up to a second on a phone.
+It found the table in 117. In 110 of them the table's outline was less than
+3 pixels off on average and the net less than 5. The other 7 were further off;
+in the last 3 it said it couldn't find the table. The finder it replaced
+placed 26 of the 120 that well. It takes about a quarter of a second on a
+laptop, so expect up to a second on a phone.
 
 In the simulation, closer cameras scored about as well. Each cell is 3
 matches of 150 seconds, one on each table colour:
@@ -619,7 +646,9 @@ missed-bounce rules), the table's corners from its outline (and its hidden
 ends from the edges that can be seen), finding the table from a tap on
 tables drawn from where someone holding the phone might stand, the table
 lock (finding a drawn table again after the view turns, shifts or tips),
-finding the table again with no tap after the phone is stood somewhere else,
+finding the table again with no tap after the phone is stood somewhere else
+(stood low too, where its top looks paler and its edges are lines a pixel
+thick),
 telling a phone lying still from one being carried, following the table
 from picture to picture and steadying the picture, the
 tracker's rules for net crossings, bat hits and specks along the table's
@@ -699,7 +728,9 @@ harder. For example `?demoCam=0.8,0.65,0.05&demoLens=0.5&demoHand=1&demoRoom=1`
 stands close beside the table with the 0.5× lens, holding the phone. In
 `runSim`, the same is `look: { camera: { back: 0.8, height: 0.65, side: 0.05,
 f: 490 }, hand: 1, room: true }` with `finder: true`, which finds the table
-the way a tap does.
+the way a tap does. `room: { sheen: 0.6 }` makes the table top mirror the
+room when seen flat, as a real one does (0 is none, 1 a glossy top), so from
+a phone stood low it looks paler.
 
 To try scanning the table with the phone in your hand and then standing it
 beside the table, add `demoPlace=` with where it is put down:
@@ -779,13 +810,15 @@ When the phone moves:
   spot, tap the table again.
 - **Stood too low, it may not find the table again.** From less than about
   35 cm above the table top, the lines are thin and squashed together. In the
-  simulation it found the table in fewer than half of those views. Stand the
-  phone higher, or tap the table in setup.
+  simulation it found the table in about 9 views in 10 from 20–35 cm up. Stand
+  the phone higher, or tap the table in setup.
 - **Finding it again without a tap goes by the table's colour.** It looks for
-  the colour you scanned, so a big floor or wall of the same colour can lead
-  it astray. It checks the white lines too, so then it mostly finds nothing
-  rather than the wrong thing. Changing the light a lot after the scan can
-  make the colour look too different to find.
+  the colour you scanned, or a paler, greyer shade of it, so a big floor or
+  wall of that colour can lead it astray. It checks the white lines too, so
+  then it mostly finds nothing rather than the wrong thing. Changing the light
+  a lot after the scan can make the colour look too different to find. Check
+  the outline after scanning: if it's off the table, the colour it remembers
+  is wrong too.
 - **Stand the phone on the side of the table you scanned from.** The players
   are set as the camera's left and right. From the other side of the table
   they swap, and points go to the wrong player.

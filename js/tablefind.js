@@ -138,13 +138,30 @@ export function findRidges(img) {
       const nx = nxA[p], ny = nyA[p];
       const sa = bil(best, w, x + nx, y + ny), sb = bil(best, w, x - nx, y - ny);
       if (s0 < sa || s0 <= sb) continue;
+      // Where the line's middle is. The blur puts the peak of a line only a
+      // pixel wide up to a pixel off it, toward whichever side is brighter
+      // (from a phone stood low beside the table, its long edges are that
+      // thin): for the thinnest, the brightest of this pixel and the two
+      // either side across it.
+      let cx = x, cy = y, o = null;
+      if (sc[p] === 0) {
+        const yA = bil(Y, w, x + nx, y + ny), yB = bil(Y, w, x - nx, y - ny);
+        if (yA > Y[p] && yA >= yB) { cx = x + nx; cy = y + ny; }
+        else if (yB > Y[p]) { cx = x - nx; cy = y - ny; }
+        if (cx !== x) {
+          const c0 = bil(Y, w, cx, cy), c1 = bil(Y, w, cx + nx, cy + ny), c2 = bil(Y, w, cx - nx, cy - ny);
+          const dn = c1 - 2 * c0 + c2;
+          o = dn < 0 ? Math.max(-0.5, Math.min(0.5, (0.5 * (c2 - c1)) / dn)) : 0;
+        }
+      }
+      const q = Math.round(cy) * w + Math.round(cx);
       // How much brighter than either side, at the right distance for its width.
       const off = RADII[sc[p]] * 1.6 + 1.5;
-      const ax = x + nx * off, ay = y + ny * off, bx = x - nx * off, by = y - ny * off;
+      const ax = cx + nx * off, ay = cy + ny * off, bx = cx - nx * off, by = cy - ny * off;
       if (ax < 0 || ay < 0 || bx < 0 || by < 0 || ax > w - 2 || bx > w - 2 || ay > h - 2 || by > h - 2) continue;
-      const yc = Y[p], y1 = bil(Y, w, ax, ay), y2 = bil(Y, w, bx, by);
+      const yc = Y[q], y1 = bil(Y, w, ax, ay), y2 = bil(Y, w, bx, by);
       const lo = Math.min(yc - y1, yc - y2), mean = yc - (y1 + y2) / 2;
-      if (lo < 6 || mean < 16 || yc < 60 || sat[p] > 0.4) continue;
+      if (lo < 6 || mean < 16 || yc < 60 || sat[q] > 0.4) continue;
       // A painted line has sharp sides; the shine of a light is a soft blob.
       // Wide ones are judged on a lightly blurred copy, where camera grain
       // alone makes no steep steps; thin ones on the picture itself, as the
@@ -152,17 +169,20 @@ export function findRidges(img) {
       const S = sc[p] ? Y1 : Y;
       let s1 = 0, s2 = 0;
       for (let k = 0; k < off; k += 0.5) {
-        const a0 = bil(S, w, x + nx * k, y + ny * k), a1 = bil(S, w, x + nx * (k + 1), y + ny * (k + 1));
-        const b0 = bil(S, w, x - nx * k, y - ny * k), b1 = bil(S, w, x - nx * (k + 1), y - ny * (k + 1));
+        const a0 = bil(S, w, cx + nx * k, cy + ny * k), a1 = bil(S, w, cx + nx * (k + 1), cy + ny * (k + 1));
+        const b0 = bil(S, w, cx - nx * k, cy - ny * k), b1 = bil(S, w, cx - nx * (k + 1), cy - ny * (k + 1));
         if (a0 - a1 > s1) s1 = a0 - a1;
         if (b0 - b1 > s2) s2 = b0 - b1;
       }
       if (Math.min(s1, s2) < 0.2 * mean) continue;
-      const den = sa - 2 * s0 + sb;
-      const o = den < 0 ? Math.max(-0.5, Math.min(0.5, (0.5 * (sb - sa)) / den)) : 0;
-      on[p] = px.length;
-      px.push(x + 0.5 + o * nx);
-      py.push(y + 0.5 + o * ny);
+      if (o === null) {
+        const den = sa - 2 * s0 + sb;
+        o = den < 0 ? Math.max(-0.5, Math.min(0.5, (0.5 * (sb - sa)) / den)) : 0;
+      }
+      if (on[q] >= 0) continue; // that pixel's line is in already
+      on[q] = px.length;
+      px.push(cx + 0.5 + o * nx);
+      py.push(cy + 0.5 + o * ny);
       tx.push(-ny);
       ty.push(nx);
       ht.push(mean);
@@ -464,11 +484,40 @@ function colourAt(img, x, y, r = 2) {
   return n ? [R / n, G / n, B / n] : [0, 0, 0];
 }
 
+// A test of whether a pixel's colour could be the table top's, whose colour
+// is ref ([r, g, b]): about the same colour (tol: how far its share of red,
+// green and blue may be off), lo to hi times as bright. Or that colour gone
+// paler: seen at a shallow angle, a top mirrors the room a little, and more
+// the flatter it's seen. From a phone stood low beside the table the top
+// looks lighter and greyer than from above, its far side most. So the same
+// hue with from a quarter of its colour (if about as bright or brighter) to
+// `more` times it (if not much brighter) passes too. A grey table has no hue
+// to go by.
+function colourTest(ref, { tol, lo, hi, more = 1 }) {
+  const s0 = ref[0] + ref[1] + ref[2] + 1;
+  const d = ref.map((v) => v / s0 - 1 / 3);
+  const dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+  const hue = Math.max(...ref) - Math.min(...ref) >= 25;
+  return (r, g, b) => {
+    const s = r + g + b + 1, ratio = s / s0;
+    if (ratio < lo || ratio > hi) return false;
+    const c0 = r / s - 1 / 3, c1 = g / s - 1 / 3, c2 = b / s - 1 / 3;
+    if (Math.abs(c0 - d[0]) + Math.abs(c1 - d[1]) + Math.abs(c2 - d[2]) < tol) return true;
+    if (!hue) return false;
+    // How much of the colour is left (1: all of it), and how far off its hue.
+    const a = (c0 * d[0] + c1 * d[1] + c2 * d[2]) / dd;
+    if (a < 0.25 || a > more || (a <= 1 ? ratio < 0.7 : ratio > 1.3)) return false;
+    return Math.abs(c0 - a * d[0]) + Math.abs(c1 - a * d[1]) + Math.abs(c2 - a * d[2]) < tol;
+  };
+}
+
 // The table's colour around the tap (the middle of the colours near it, so
 // a tap on the centre line still gives the table's colour), which pixels
 // have it, and the patch of them joined to the tap: the part of the top the
-// tap was on, bounded by the white lines (and the net).
-function tableColour(img, tap) {
+// tap was on, bounded by the white lines (and the net). known: the table's
+// colour as found before, if it was (from another view): pixels with that
+// colour count too.
+function tableColour(img, tap, known = null) {
   const { data, width: w, height: h } = img;
   const ch = [[], [], []];
   const tx = Math.round(tap[0]), ty = Math.round(tap[1]);
@@ -479,18 +528,16 @@ function tableColour(img, tap) {
     }
   }
   const col = ch.map((v) => v.sort((p, q) => p - q)[v.length >> 1]);
-  const cs = col[0] + col[1] + col[2] + 1;
-  const cn = col.map((v) => v / cs);
   const grey = Math.max(...col) - Math.min(...col) < 25;
-  const cdMax = grey ? 0.05 : 0.085;
+  // The tapped spot can be paler than the rest (the far side, from low
+  // down): the same hue with more colour passes too.
+  const here = colourTest(col, { tol: grey ? 0.05 : 0.085, lo: 0.45, hi: 2.2, more: 1.6 });
+  const before = known && knownTest(known);
   const n = w * h;
   const like = new Uint8Array(n);
   for (let p = 0, i = 0; p < n; p++, i += 4) {
     const r = data[i], g = data[i + 1], b = data[i + 2];
-    const sm = r + g + b + 1;
-    const ratio = sm / cs;
-    if (ratio < 0.45 || ratio > 2.2) continue;
-    if (Math.abs(r / sm - cn[0]) + Math.abs(g / sm - cn[1]) + Math.abs(b / sm - cn[2]) < cdMax) like[p] = 1;
+    if (here(r, g, b) || (before && before(r, g, b))) like[p] = 1;
   }
   // The patch joined to the tap (from the nearest pixel of the colour).
   let seed = -1;
@@ -651,12 +698,12 @@ function overruns(p, R) {
 // [x, y] in its pixels, on the table top. f0: the lens's likely focal
 // length in its pixels. Returns { fail, ... } or { corners, camera, f,
 // fit, parts, colour, ... }.
-export function findTable(img, tap, { f0 = 0.75 * img.width, ridges = null } = {}) {
+export function findTable(img, tap, { f0 = 0.75 * img.width, ridges = null, rgb = null } = {}) {
   const R = ridges || findRidges(img);
   const { w, h } = R;
   const why = (reason, extra) => ({ fail: reason, ridges: R.n, ...extra });
   if (R.n < 30) return why('lines');
-  const tc = tableColour(img, tap);
+  const tc = tableColour(img, tap, rgb);
   // Score every first guess with a wide reach, keep the best few that differ.
   const m = newMatch();
   const scored = [];
@@ -713,11 +760,20 @@ export function findTableAgain(img, rgb, { f0 = 0.75 * img.width, ridges = null,
   if (!seeds.length) return { fail: 'colour', ridges: R.n, seeds };
   let best = null, why = null;
   for (const seed of seeds) {
-    const res = findTable(img, seed, { f0, ridges: R });
+    const res = findTable(img, seed, { f0, ridges: R, rgb });
     if (res.fail) { why ||= res.fail; continue; }
     if (!best || res.rank > best.rank) best = { ...res, seed };
   }
   return best ? { ...best, seeds } : { fail: why || 'fit', ridges: R.n, seeds };
+}
+
+// The table's colour as found before, from another view (rgb): a little
+// more lenient than for a tap (see tableColour), as the light on the table
+// changes with where it's seen from. A grey table's colour says little, so
+// how light it is must say more.
+function knownTest(rgb) {
+  const grey = Math.max(...rgb) - Math.min(...rgb) < 25;
+  return grey ? colourTest(rgb, { tol: 0.06, lo: 0.6, hi: 1.6 }) : colourTest(rgb, { tol: 0.1, lo: 0.4, hi: 2.5, more: 1.15 });
 }
 
 // Spots to try as taps on a table of colour rgb: in each of the biggest
@@ -728,14 +784,7 @@ export function findTableAgain(img, rgb, { f0 = 0.75 * img.width, ridges = null,
 function colourSeeds(img, rgb, most, R) {
   const { data, width: w, height: h } = img;
   const n = w * h;
-  const cs = rgb[0] + rgb[1] + rgb[2] + 1;
-  const cn = rgb.map((v) => v / cs);
-  // A little more lenient than for a tap (see tableColour): the light on
-  // the table changes with where it's seen from. A grey table's colour
-  // says little, so how light it is must say more.
-  const grey = Math.max(...rgb) - Math.min(...rgb) < 25;
-  const cdMax = grey ? 0.06 : 0.1;
-  const [lo, hi] = grey ? [0.6, 1.6] : [0.4, 2.5];
+  const like = knownTest(rgb);
   // The white lines part the patches, even a line faint enough to pass
   // for the colour (a grey table's far edge against a grey wall).
   const line = new Uint8Array(n);
@@ -747,10 +796,7 @@ function colourSeeds(img, rgb, most, R) {
   for (let y = 0, p = 0, i = 0; y < h; y++) {
     for (let x = 0; x < w; x++, p++, i += 4) {
       if (line[p]) continue;
-      const r = data[i], g = data[i + 1], b = data[i + 2];
-      const sm = r + g + b + 1, ratio = sm / cs;
-      if (ratio < lo || ratio > hi) continue;
-      if (Math.abs(r / sm - cn[0]) + Math.abs(g / sm - cn[1]) + Math.abs(b / sm - cn[2]) >= cdMax) continue;
+      if (!like(data[i], data[i + 1], data[i + 2])) continue;
       d[p] = Math.min(y ? d[p - w] : 0, x ? d[p - 1] : 0) + 1;
     }
   }
@@ -858,4 +904,4 @@ function judge(p, R, img, tap, tc, f0) {
 }
 
 // For the tests.
-export const _inside = { lay, refine, newMatch, judge, firstGuesses, camera, proj, tapAt, MODEL, tableColour, colourFit, sideColours, overruns, colourSeeds };
+export const _inside = { lay, refine, newMatch, judge, firstGuesses, camera, proj, tapAt, MODEL, tableColour, colourFit, sideColours, overruns, colourSeeds, colourTest };

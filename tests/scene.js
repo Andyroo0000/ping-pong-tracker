@@ -38,7 +38,9 @@ export const cornersOf = (cam) => ({
   fr: project(cam, [TABLE.L, TABLE.W, 0]), fl: project(cam, [0, TABLE.W, 0]),
 });
 
-function colourAt(cam, u, v, { table, floor }) {
+// sheen: how much the top mirrors the room when seen flat (0 to 1), as a
+// painted top does: from low down it looks paler, its far side most.
+function colourAt(cam, u, v, { table, floor, sheen = 0 }) {
   const dir = cam.fw.map((x, i) => x + ((u - cam.w / 2) / cam.f) * cam.rt[i] + ((v - cam.h / 2) / cam.f) * cam.dn[i]);
   const C = cam.at;
   let best = Infinity, col = [70, 74, 82]; // a wall far off
@@ -49,6 +51,11 @@ function colourAt(cam, u, v, { table, floor }) {
       best = s;
       const line = x < 2 || x > TABLE.L - 2 || y < 2 || y > TABLE.W - 2 || Math.abs(y - TABLE.W / 2) < 0.15;
       col = line ? [240, 240, 236] : table;
+      if (sheen) {
+        const cos = -dir[2] / Math.hypot(...dir);
+        const a = sheen * (0.04 + 0.96 * (1 - cos) ** 5);
+        col = col.map((c, i) => c + ([196, 192, 184][i] - c) * a);
+      }
     } else {
       const sf = (FLOOR - C[2]) / dir[2];
       const fx = C[0] + sf * dir[0], fy = C[1] + sf * dir[1];
@@ -68,7 +75,7 @@ function colourAt(cam, u, v, { table, floor }) {
 
 // The picture, 2 x 2 samples a pixel for smooth edges. balls: [x, y, z, r]
 // spheres drawn in ballRGB over everything.
-export function draw(cam, { table = [29, 79, 143], floor = [96, 80, 64], balls = [], ballRGB = [246, 246, 240] } = {}) {
+export function draw(cam, { table = [29, 79, 143], floor = [96, 80, 64], balls = [], ballRGB = [246, 246, 240], sheen = 0 } = {}) {
   const { w, h } = cam;
   const data = new Uint8ClampedArray(w * h * 4);
   const discs = balls.map(([x, y, z, r]) => {
@@ -81,7 +88,7 @@ export function draw(cam, { table = [29, 79, 143], floor = [96, 80, 64], balls =
       let r = 0, g = 0, b = 0;
       for (const [dx, dy] of [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]]) {
         const u = x + dx, v = y + dy;
-        const c = discs.some(([bu, bv, br]) => Math.hypot(u - bu, v - bv) < br) ? ballRGB : colourAt(cam, u, v, { table, floor });
+        const c = discs.some(([bu, bv, br]) => Math.hypot(u - bu, v - bv) < br) ? ballRGB : colourAt(cam, u, v, { table, floor, sheen });
         r += c[0] / 4; g += c[1] / 4; b += c[2] / 4;
       }
       const p = (y * w + x) * 4;

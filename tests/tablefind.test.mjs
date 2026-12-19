@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { findTable, findTableAgain } from '../js/tablefind.js';
+import { findTable, findTableAgain, findRidges } from '../js/tablefind.js';
 import { Follow, steadyROI, Stillness } from '../js/steady.js';
 import { applyH, tableHomographies, TABLE } from '../js/geometry.js';
 import { camera, cornersOf, draw, grain, project, W, H } from './scene.js';
@@ -55,6 +55,38 @@ for (const [name, table] of [['blue', [29, 79, 143]], ['grey, against a grey wal
     assert.ok(off < 1, `corners off by ${off.toFixed(2)} px`);
   });
 }
+
+// Stood lower, 40 cm above the table top, the long edges of the table are
+// white lines about a pixel thick even in the bigger picture, and the top,
+// seen that flat, mirrors the room: it looks paler and greyer than it did
+// from where it was scanned, the far side most.
+const LOW = { at: [137, -220, 40], look: [137, 76, -10], f: 720, w: 960, h: 540 };
+for (const [name, table] of [['blue', [29, 79, 143]], ['grey', [58, 62, 70]]]) {
+  test(`finder: finds a ${name} table again from a phone stood low, its top looking paler from there`, () => {
+    const scan = camera(VIEWS['off the corner, the phone tipped a little']);
+    const first = findTable(grain(draw(scan, { table, sheen: 0.8 }), 3, 7), project(scan, [80, 45, 0]), { f0: 360 });
+    assert.ok(!first.fail, `scan failed: ${first.fail}`);
+    const placed = camera(LOW);
+    const res = findTableAgain(grain(draw(placed, { table, sheen: 0.8 }), 3, 8), first.rgb, { f0: first.f * 2 });
+    assert.ok(!res.fail, `failed: ${res.fail}`);
+    const off = worst(res.corners, cornersOf(placed)) / 2;
+    assert.ok(off < 1, `corners off by ${off.toFixed(2)} px`);
+  });
+}
+
+test('finder: a white line a pixel thick is found where it is, between a lighter side and a darker one', () => {
+  const w = 120, h = 60, data = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const v = y < 30 ? 105 : y === 30 ? 228 : 80;
+      data.set([v, v, v + (y < 30 ? 40 : 0), 255], (y * w + x) * 4);
+    }
+  }
+  const R = findRidges({ width: w, height: h, data });
+  const on = [...R.y].filter((y, j) => R.x[j] > 10 && R.x[j] < w - 10);
+  assert.ok(on.length > 80, `found ${on.length} points along it`);
+  assert.ok(on.every((y) => Math.abs(y - 30.5) < 0.6), `found at ${Math.min(...on).toFixed(2)} to ${Math.max(...on).toFixed(2)}`);
+});
 
 test('finder: with no tap, a table of another colour is no table', () => {
   const res = findTableAgain(grain(draw(camera(PLACED)), 3, 8), [31, 106, 60], { f0: 720 });

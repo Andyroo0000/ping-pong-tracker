@@ -148,7 +148,7 @@
       </ol>
       <p class="note">The app works out each point from where the ball bounces. For lets, hard-to-see edge balls and other close calls, use <b>Undo</b> or <b>Let</b>, or tap a score to fix it by hand.</p>
     </details>
-    <p class="foot">Works offline once loaded. To install it, open your browser's Share menu and choose Add to Home Screen.</p>
+    <p class="foot">Works offline once loaded. To install it, open your browser's Share menu and choose Add to Home Screen. <span id="version"></span></p>
   </main>
 
   <!-- ============================== STAGE ============================== -->
@@ -241,6 +241,9 @@
             <button type="button" id="btnAdjust" hidden><i class="adjust-ico"></i>Adjust</button>
             <button type="button" id="btnCorners"><i class="corners-ico"></i>Tap the 4 corners</button>
             <button type="button" id="btnTableUndo" disabled><svg class="undo-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 4.5 4 9l4.5 4.5" /><path d="M4.5 9H14a5.5 5.5 0 0 1 0 11h-3" /></svg>Undo</button>
+            <!-- When the table can't be found: a picture of what the camera
+                 sees, to send to whoever is helping. -->
+            <button type="button" id="btnShareView" hidden>Share this view</button>
           </div>
           <!-- Phones with a wider lens: it sees the whole table from closer. -->
           <div class="lens-row" id="lensRow" hidden><span>Lens</span><div class="chips" id="lensChips"></div></div>
